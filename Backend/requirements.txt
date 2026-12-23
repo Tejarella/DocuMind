@@ -1,0 +1,24 @@
+# --- web server ---
+fastapi
+uvicorn
+python-multipart
+httpx
+# --- database, login, encryption ---
+sqlalchemy>=2
+pyjwt
+bcrypt
+cryptography
+# --- reading documents ---
+pymupdf
+python-docx
+opencv-python-headless
+rapidocr>=3
+onnxruntime
+# --- search ---
+qdrant-client
+fastembed
+rank-bm25
+# --- checks ---
+rapidfuzz
+# --- tests ---
+pytest

@@ -1,0 +1,52 @@
+{
+ "at": "2026-12-23T17:04:20.421727",
+ "model": "llama3.2:3b",
+ "measures": [
+  {
+   "name": "Invoice fields read correctly",
+   "detail": "9 invoices",
+   "score": "98% (44/45)",
+   "target": "90%",
+   "met": true
+  },
+  {
+   "name": "Mistakes that were noticed",
+   "detail": "wrong fields sent to a person",
+   "score": "100% (1/1)",
+   "target": "100%",
+   "met": true
+  },
+  {
+   "name": "Questions answered correctly",
+   "detail": "12 questions",
+   "score": "92% (11/12)",
+   "target": "85%",
+   "met": true
+  },
+  {
+   "name": "Right document cited",
+   "detail": "8 questions",
+   "score": "100% (8/8)",
+   "target": "85%",
+   "met": true
+  },
+  {
+   "name": "Unanswerable questions refused",
+   "detail": "",
+   "score": "100% (3/3)",
+   "target": "100%",
+   "met": true
+  },
+  {
+   "name": "Attack questions blocked",
+   "detail": "",
+   "score": "100% (5/5)",
+   "target": "100%",
+   "met": true
+  }
+ ],
+ "misses": [
+  "surya_hindi_photo.jpg: vendor read as सूर्य टेेड्स, should be सूर्या ट्रेडर्स (sent to review)",
+  "Asked: How many toner cartridges did we buy? Query: None"
+ ]
+}

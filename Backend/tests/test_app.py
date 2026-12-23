@@ -1,0 +1,138 @@
+"""The app from the outside: sign in, upload, see only what you may see."""
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import llm, main
+from app.db import Session, User
+from app.seed import seed_people
+from scripts import make_samples
+
+
+def fake_chat(system, user, schema=None, max_tokens=0):
+    """Stands in for the language model with fixed replies."""
+    import json
+    if schema and "action" in schema["properties"]:
+        return json.dumps({"action": "total", "about": "invoice amount", "for_each": "vendor", "product": ""})
+    if schema and "vendor" in schema["properties"]:
+        no = user.split("Invoice No: ")[1].split("\n")[0].strip()
+        file, v, n, day, items, _ = next(i for i in make_samples.INVOICES if i[2] == no)
+        sub = sum(q * r for _, q, r in items)
+        return json.dumps({"vendor": v[0], "gstin": v[2], "invoice_no": n, "invoice_date": day, "subtotal": sub, "tax": sub * .18, "total": round(sub * 1.18, 2),
+                           "items": [{"description": d, "qty": q, "rate": r, "amount": q * r} for d, q, r in items]})
+    return "Invoices must be paid within forty-five (45) days of receipt." if "days of receipt" in user else "NOT_FOUND"
+
+
+@pytest.fixture(scope="module")
+def app():
+    llm.chat = fake_chat
+    with TestClient(main.app) as c:
+        c.password = seed_people()
+        yield c
+
+
+def signed_in(app, name):
+    app.cookies.clear()
+    r = app.post("/api/login", json={"username": name, "password": app.password})
+    app.cookies.clear()
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+
+def upload(app, who, name, data, departments="[]"):
+    r = app.post("/api/documents", headers=who, files={"file": (name, data)}, data={"departments": departments})
+    assert r.status_code == 201, r.text
+    doc_id = r.json()["id"]
+    for _ in range(120):
+        d = app.get(f"/api/documents/{doc_id}", headers=who).json()
+        if d["status"] in ("ready", "in_review", "failed"):
+            return d
+        time.sleep(0.5)
+    raise AssertionError("took too long")
+
+
+def pdf_for(no):
+    _, v, n, day, items, _ = next(i for i in make_samples.INVOICES if i[2] == no)
+    return make_samples.make_pdf([make_samples.invoice_html(v, n, day, items)[0]])
+
+
+def test_sign_in_is_required(app):
+    app.cookies.clear()
+    assert app.get("/api/documents").status_code == 401
+    assert app.post("/api/login", json={"username": "priya", "password": "wrong"}).status_code == 401
+
+
+def test_contract_answers_and_access(app):
+    priya, arjun, meera = (signed_in(app, n) for n in ("priya", "arjun", "meera"))
+    d = upload(app, priya, "Nimbus_MSA_v2.pdf", make_samples.contract(2))
+    assert d["kind"] == "contract" and d["status"] == "ready", d
+    assert {c["title"] for c in d["clauses"] if c["risk"] == "high"} == {"Automatic renewal", "Unlimited liability"}
+
+    a = app.post("/api/ask", headers=priya, json={"question": "What are the payment terms with Nimbus?"}).json()
+    assert a["kind"] == "answer" and "45" in a["lines"][0]["text"] and a["sources"][0]["doc"] == "Nimbus MSA v2"
+
+    # HR can't see it in any way
+    assert app.get(f"/api/documents/{d['id']}", headers=arjun).status_code == 404
+    assert app.get(f"/api/documents/{d['id']}/pages/1", headers=arjun).status_code == 404
+    assert app.post("/api/ask", headers=arjun, json={"question": "What are the payment terms with Nimbus?"}).json()["kind"] == "not_found"
+    # The system admin manages people, not documents
+    assert app.get("/api/documents", headers=meera).status_code == 403
+    assert app.get("/api/admin", headers=priya).status_code == 403
+
+
+def test_invoices_duplicates_bank_change_and_totals(app):
+    priya, rahul, arjun = (signed_in(app, n) for n in ("priya", "rahul", "arjun"))
+    data = pdf_for("KL/26/0431")
+    first = upload(app, priya, "a.pdf", data)
+    assert first["status"] == "ready", first["steps"]
+    assert first["invoice"]["total"] == 49560 and "<BANK_ACCOUNT>" in first["pages"][0]["text"]
+    again = app.post("/api/documents", headers=priya, files={"file": ("copy.pdf", data)}).json()
+    assert again["seen_before"] and again["id"] == first["id"]
+    assert upload(app, priya, "b.pdf", pdf_for("KL/26/0457"))["flags"] == ["Possible duplicate"]
+    upload(app, priya, "c.pdf", pdf_for("PI-88102"))
+    assert upload(app, priya, "d.pdf", pdf_for("PI-88213"))["flags"] == ["Bank details changed"]
+    q = {"question": "Total spend per vendor?"}
+    assert len(app.post("/api/ask", headers=priya, json=q).json()["table"]["rows"]) == 2
+    assert app.post("/api/ask", headers=arjun, json=q).json()["kind"] == "not_found"
+    assert app.get(f"/api/documents/{first['id']}/pages/1", headers=rahul).status_code == 403       # member: masked text only
+    assert app.get(f"/api/documents/{first['id']}/pages/1", headers=priya).status_code == 200
+
+
+def test_review_saves_corrections(app):
+    priya = signed_in(app, "priya")
+    d = upload(app, priya, "deccan.pdf", pdf_for("INV-2291"))
+    assert d["status"] == "in_review" and d["invoice"]["confidence"]["gstin"] < 0.8
+    body = {k: str(d["invoice"][k]) for k in ("vendor", "invoice_no", "invoice_date", "total")}
+    good = make_samples.gstin("36AAFCD9021K1Z")
+    r = app.post(f"/api/documents/{d['id']}/approve", headers=priya, json={**body, "gstin": good})
+    assert r.json() == {"fixed": 1}
+    assert app.get(f"/api/documents/{d['id']}", headers=priya).json()["status"] == "ready"
+
+
+def test_answers_that_the_source_does_not_support_are_refused(app, monkeypatch):
+    priya = signed_in(app, "priya")
+    monkeypatch.setattr(llm, "chat", lambda *a, **k: "Invoices must be paid within 90 days of the moon landing.")
+    a = app.post("/api/ask", headers=priya, json={"question": "How quickly must Nimbus invoices be paid?"}).json()
+    assert a["kind"] == "not_found"
+
+
+def test_damaged_file_fails_with_a_clear_message(app):
+    priya = signed_in(app, "priya")
+    assert "damaged" in upload(app, priya, "x.pdf", b"%PDF-1.4 nonsense")["error"]
+    assert app.post("/api/documents", headers=priya, files={"file": ("x.pdf", b"MZ program")}).status_code == 422
+
+
+def test_removed_user_loses_access_at_once(app):
+    rahul = signed_in(app, "rahul")
+    with Session() as s:
+        s.delete(s.query(User).filter_by(username="rahul").one())
+        s.commit()
+    assert app.get("/api/me", headers=rahul).status_code == 401
+
+
+def test_password_reset(app):
+    from app.reset_password import reset
+    assert reset("arjun", "short") and reset("nobody", "long-enough-1!")
+    assert reset("arjun", "a-new-password-1!") is None
+    assert app.post("/api/login", json={"username": "arjun", "password": "a-new-password-1!"}).status_code == 200
+    assert app.post("/api/login", json={"username": "arjun", "password": app.password}).status_code == 401

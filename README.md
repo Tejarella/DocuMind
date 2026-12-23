@@ -1,0 +1,60 @@
+# DocuMind
+
+Reads a company's invoices, contracts and policies on its own computer. It pulls out invoice fields, flags risky contract
+clauses and odd invoices, and answers questions with the page the answer came from. No document leaves the machine.
+
+New to all this? Read [LEARN.md](LEARN.md): it explains every part in plain words, in the order to study them.
+
+## Run it (Windows)
+
+You need [Python 3.10+](https://www.python.org/downloads/) and [Ollama](https://ollama.com). Docker is not needed.
+
+1. Double-click `setup.bat` **once**. It downloads about 3 GB, creates practice accounts and **prints their password: write it down**.
+2. Double-click `start.bat`. Your browser opens http://127.0.0.1:8000. Keep the black window open; Ctrl+C stops the app.
+   Lost the password? Double-click `reset_password.bat` and choose a new one.
+3. Sign in as `priya` and upload files from the `samples` folder.
+
+| Username | Who | Try this |
+|---|---|---|
+| `priya` | Finance manager | everything: upload, ask, review, hold a payment |
+| `rahul` | Finance member | upload and ask, but no original page images |
+| `arjun` | HR manager | can't see Finance's documents, even through questions |
+| `meera` | System admin | manages people and settings, can't open documents |
+
+## If it is slow
+
+The language model needs about 3 GB of free memory. On this laptop an invoice takes 30 to 60 seconds and an answer 5 to 40.
+When Chrome or other big programs fill the memory it becomes several times slower, so close them first.
+
+## Check it
+
+```
+.venv\Scripts\python -m pytest Backend/tests -q      rem tests, under a minute or so
+evaluate.bat                                         rem scores the real models; close the app first
+```
+
+## What is simpler than the original design
+
+| Design | Here | Why, and when to change |
+|---|---|---|
+| Docker Compose | `.bat` files | Docker isn't installed. Add it when you deploy to a server. |
+| PostgreSQL | SQLite file | Nothing to install. Set `DATABASE_URL` to move; existing data needs copying. |
+| Redis + Celery | one background thread | One laptop, one model: a second worker would only wait. |
+| Qdrant server | Qdrant inside the app | Same code. Pass a server address when you have many documents. |
+| llama3.1 8B | llama3.2 3B | Fits this laptop. Set `LLM_MODEL` on a machine with an 8 GB GPU. |
+| Phoenix | own `tracing.py` + Traces page | Shows the same idea with nothing extra running. |
+| Fine-tuned clause model (CUAD) | written rules | Works with no training data. Good first machine-learning project later. |
+| Isolation Forest | compare with vendor's median | Needs far more invoices per vendor to be useful. |
+| LLM writes SQL | LLM fills a form, code writes the SQL | The 3B model made confident mistakes. Revisit with a bigger model. |
+| LangGraph agent | clause-by-clause comparison | Exact and instant for the one multi-step task in the design. |
+| RAGAS, MLflow, CI | `Backend/eval/run.py` | Add when you start comparing models. |
+
+**Not built:** virus scanning (ClamAV), email inbox watching, automatic backups, retraining from corrections (they are
+saved in the `feedback` table, ready for it).
+
+## Before using it for real documents
+
+- The encryption keys sit in `Backend/data` beside the files they protect. That guards a copied file, not a stolen laptop: turn on BitLocker.
+- It listens only on this computer. To share it on a network, put HTTPS in front first.
+- Back up the whole `Backend/data` folder. Without its `.key` files the documents can't be opened.
+- Contract flags come from simple rules and can miss things. They don't replace a lawyer.
