@@ -165,6 +165,7 @@ function Tools({ t, text }: { t: Turn; text: string }) {
   return (
     <div className="reply-tools">
       <button className="icon-btn" aria-label="Copy the answer" title="Copy" onClick={() => void copy()}><Icon name="copy" /></button>
+      {t.id && chatId && <a className="icon-btn" aria-label="Save the answer as a Word file" title="Save as Word" href={`/api/chats/${chatId}/answers.docx?turn=${t.id}`} download><Icon name="download" /></a>}
       {t.id && <>
         <button className="icon-btn" aria-label="Helpful" title="Helpful" aria-pressed={rated === "helpful"} onClick={() => vote.mutate(true)}><Icon name="thumb" /></button>
         <button className="icon-btn" aria-label="Not helpful" title="Not helpful" aria-pressed={rated === "not helpful"} onClick={() => vote.mutate(false)}><Icon name="thumb" flip /></button>

@@ -1,14 +1,25 @@
 """Database tables. Each class is one table; each attribute is one column."""
-import sqlite3
 from contextlib import closing
 from datetime import date, datetime
+from pathlib import Path
 
 from sqlalchemy import JSON, Date, ForeignKey, String, Text, create_engine, event
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
+from . import vault
 from .config import DATA, DATABASE_URL
 
-engine = create_engine(DATABASE_URL)
+
+def open_engine(url: str):
+    """A SQLite file is encrypted (see vault.py). Another database, such as PostgreSQL, looks after that itself."""
+    path = make_url(url).database
+    if not url.startswith("sqlite") or not path:
+        return create_engine(url)
+    return create_engine(url, module=vault.sqlite, creator=lambda: vault.connect(path, check_same_thread=False))
+
+
+engine = open_engine(DATABASE_URL)
 Session = sessionmaker(engine, expire_on_commit=False)
 
 if DATABASE_URL.startswith("sqlite"):
@@ -56,7 +67,7 @@ class Document(Base):
 class Page(Base):
     __tablename__ = "pages"
     id: Mapped[int] = mapped_column(primary_key=True)
-    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"))
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
     number: Mapped[int]
     text: Mapped[str] = mapped_column(Text)          # personal data already masked
 
@@ -84,7 +95,7 @@ class Invoice(Base):
 class Clause(Base):
     __tablename__ = "clauses"
     id: Mapped[int] = mapped_column(primary_key=True)
-    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"))
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
     number: Mapped[str]
     page: Mapped[int]
     text: Mapped[str] = mapped_column(Text)
@@ -106,7 +117,7 @@ class Flag(Base):
     """Something odd about an invoice."""
     __tablename__ = "flags"
     id: Mapped[int] = mapped_column(primary_key=True)
-    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"))
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
     kind: Mapped[str]
     severity: Mapped[str]
     detail: Mapped[str]
@@ -190,15 +201,21 @@ class Setting(Base):
 
 
 def init_db():
+    if engine.dialect.name == "sqlite" and engine.url.database:
+        for path in [Path(engine.url.database), *(DATA / "backups").glob("*.db")]:
+            vault.encrypt(path)
     upgrade()
     Base.metadata.create_all(engine)
+    for table in Base.metadata.sorted_tables:            # indexes added to a table that already existed
+        for index in table.indexes:
+            index.create(engine, checkfirst=True)
 
 
 def upgrade():
     """Brings a database from an earlier version up to date. A full copy of it is kept in data/backups first."""
     if engine.dialect.name != "sqlite" or not engine.url.database:
         return
-    with closing(sqlite3.connect(engine.url.database, isolation_level=None)) as con:
+    with closing(vault.connect(engine.url.database, isolation_level=None)) as con:
         def columns(table):
             return {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
         steps = []
@@ -216,7 +233,7 @@ def upgrade():
             return
         copy = DATA / "backups" / f"before-upgrade-{datetime.now():%Y%m%d-%H%M%S}.db"
         copy.parent.mkdir(exist_ok=True)
-        with closing(sqlite3.connect(copy)) as kept:
+        with closing(vault.connect(copy)) as kept:
             con.backup(kept)
         con.execute("PRAGMA foreign_keys=OFF")
         con.execute("BEGIN IMMEDIATE")

@@ -4,6 +4,7 @@
     run history/rag sessions/3f2b8c1e-....json          (the chat's UUID)
 
 The database is the original. These files are copies written from it, so personal data is already masked in them.
+Settings can switch to encrypted files. They then end in .json.locked, and only DocuMind can open them.
 """
 import json
 import logging
@@ -16,14 +17,29 @@ from pathlib import Path
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 
-from . import pii
+from . import pii, storage
 from .config import HISTORY
-from .db import Document, RagSession, RagTurn, Session, User
+from .db import Document, RagSession, RagTurn, Session, Setting, User, get_setting
 
 log = logging.getLogger("documind")
 DOCUMENTS = HISTORY / "documents"
 SESSIONS = HISTORY / "rag sessions"
+ENCRYPTED = ".locked"
 _lock = threading.Lock()                # one writer at a time
+
+
+def is_encrypted(s) -> bool:
+    return get_setting(s, "history_encrypted", "") == "yes"
+
+
+def _ending() -> str:
+    with Session() as s:
+        return ".json" + (ENCRYPTED if is_encrypted(s) else "")
+
+
+def read(path: Path) -> bytes:
+    data = path.read_bytes()
+    return storage.unseal(data) if path.suffix == ENCRYPTED else data
 
 
 def _write(path: Path, data: dict):
@@ -31,7 +47,8 @@ def _write(path: Path, data: dict):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         unfinished = path.with_suffix(".tmp")
-        unfinished.write_text(json.dumps(jsonable_encoder(data), indent=2, ensure_ascii=False), encoding="utf-8")
+        text = json.dumps(jsonable_encoder(data), indent=2, ensure_ascii=False).encode()
+        unfinished.write_bytes(storage.seal(text) if path.suffix == ENCRYPTED else text)
         unfinished.replace(path)        # swapped in whole, so nobody reads half a file
     except OSError:
         log.exception("Could not write %s", path)
@@ -45,10 +62,26 @@ def _delete(paths):
             log.exception("Could not delete %s", path)
 
 
+def set_encrypted(on: bool):
+    """Writes every file again in the other form, then removes the ones in the old form."""
+    with Session() as s:
+        s.merge(Setting(key="history_encrypted", value="yes" if on else ""))
+        s.commit()
+        docs, chats = s.scalars(select(Document.id)).all(), s.scalars(select(RagSession.id)).all()
+    for doc_id in docs:
+        save_document(doc_id)
+    for chat_id in chats:
+        with _lock, Session() as s:
+            if chat := s.get(RagSession, chat_id):
+                _save_chat(chat)
+    ending = _ending()
+    _delete(f for f in HISTORY.rglob("*.json*") if not f.name.endswith(ending) and f.with_name(f.name.split(".json")[0] + ending).exists())
+
+
 # ---------- documents ----------
 def _document_path(doc: Document) -> Path:
     safe = re.sub(r"[^\w.-]+", "_", doc.filename)[:100]
-    return DOCUMENTS / f"{doc.id}_{safe}.json"
+    return DOCUMENTS / f"{doc.id}_{safe}{_ending()}"
 
 
 def save_document(doc_id: int):
@@ -72,7 +105,7 @@ def save_document(doc_id: int):
 
 
 def delete_document(doc_id: int):
-    _delete(DOCUMENTS.glob(f"{doc_id}_*.json"))
+    _delete(DOCUMENTS.glob(f"{doc_id}_*.json*"))
 
 
 def catch_up():
@@ -139,11 +172,11 @@ def delete_chat(chat_id: str) -> bool:
             return False
         s.delete(chat)
         s.commit()
-        _delete(SESSIONS.glob(f"{chat_id}.json"))
+        _delete(SESSIONS.glob(f"{chat_id}.json*"))
         return True
 
 
 def _save_chat(chat: RagSession):
-    _write(SESSIONS / f"{chat.id}.json", {
+    _write(SESSIONS / f"{chat.id}{_ending()}", {
         "session_id": chat.id, "title": title_of(chat), "user": chat.username, "started_at": chat.started_at, "last_question_at": chat.last_at,
         "questions": [{"number": n, "asked_at": t.created_at, "question": t.question, "result": t.result} for n, t in enumerate(chat.turns, 1)]})

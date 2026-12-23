@@ -5,11 +5,14 @@ import { api, busy, q, useRefresh } from "../api";
 import { ContractView } from "../components/ContractView";
 import { FlagList } from "../components/FlagList";
 import { InvoiceView } from "../components/InvoiceView";
+import { TagEditor } from "../components/TagEditor";
 import { dayInText, kindName, plural } from "../format";
 import { Confirm, Menu, useAction, useToast } from "../overlays";
 import type { FullDoc } from "../types";
 import { Choices, Empty, Icon, Page, Paper, Problem, Skeleton, StatusTag } from "../ui";
 import { Steps } from "../uploads";
+import { ContractTerms } from "./Contracts";
+import { PaymentLine } from "./Payments";
 
 export function DocumentPage() {
   const id = Number(useParams().id);
@@ -29,8 +32,9 @@ export function DocumentPage() {
   const loaded = reading ? undefined : full.data;
   const d = loaded ?? summary;
 
-  const remove = useAction(() => api(`/documents/${id}`, "DELETE"), async () => {
-    toast("Deleted");
+  const undo = useAction((bin: number) => api(`/bin/${bin}/restore`, "POST"), async () => { toast("Put back"); await refresh(); });
+  const remove = useAction(() => api<{ bin_id: number }>(`/documents/${id}`, "DELETE"), async (r) => {
+    toast("Moved to the bin", { text: "Undo", run: () => undo.mutate(r.bin_id) });
     await go("/documents");
     void refresh();
   }, true);
@@ -56,7 +60,7 @@ export function DocumentPage() {
         {usable && <Link className="btn primary" to={`/ask?doc=${id}`}><Icon name="ask" />Ask about it</Link>}
         <Menu label="More" side="right" className="btn icon-only" groups={[
           d.status === "ready" && d.kind !== "invoice" ? [{ text: d.superseded ? "Mark as current" : "Mark as replaced", note: d.superseded ? "Answers use it again" : "Answers stop using it", icon: "refresh", onClick: () => supersede.mutate(!d.superseded) }] : [],
-          [{ text: "Delete", icon: "trash", danger: true, onClick: () => { remove.reset(); setAsking(true); } }],
+          [{ text: "Download the original", icon: "download", onClick: () => location.assign(`/api/documents/${id}/original`) }], [{ text: "Delete", icon: "trash", danger: true, onClick: () => { remove.reset(); setAsking(true); } }],
         ]} />
       </>}>
       {busy(d) && (
@@ -65,11 +69,14 @@ export function DocumentPage() {
           <div><h2>Reading this document</h2><p className="muted">You can leave this page. It carries on by itself.</p><Steps doc={d} /></div>
         </div>
       )}
-      {d.status === "failed" && <div className="card pad narrow"><div className="notice bad">{d.error}</div><Steps doc={d} /><button className="btn primary" disabled={retry.isPending} onClick={() => retry.mutate()}>Try again</button></div>}
+      {d.status === "failed" && <div className="card pad"><div className="notice bad">{d.error}</div><Steps doc={d} /><button className="btn primary" disabled={retry.isPending} onClick={() => retry.mutate()}>Try again</button></div>}
       {full.error && <Problem error={full.error} retry={() => void full.refetch()} />}
       {!busy(d) && !loaded && !full.error && <Skeleton rows={6} />}
+      {usable && <TagEditor docId={id} />}
       {loaded && !busy(loaded) && loaded.status !== "failed" && <>
         <FlagList docId={id} />
+        {loaded.kind === "invoice" && loaded.status === "ready" && <PaymentLine docId={id} />}
+        {loaded.kind === "contract" && loaded.status === "ready" && <ContractTerms docId={id} />}
         {loaded.invoice ? <InvoiceView key={loaded.status} d={loaded} onApproved={approved} /> : <>
           <div className="toolbar"><Choices label="Show" value={view} onChange={setView} options={[["read", loaded.clauses.length ? "Clauses and risks" : "Text"], ["original", "Original pages"]]} /></div>
           {view === "original" ? <Pages d={loaded} />
@@ -77,7 +84,7 @@ export function DocumentPage() {
             : <div className="card text-pages">{loaded.text.map((p) => <section key={p.number}><p className="muted small">Page {p.number}</p><div className="doc-text">{p.text}</div></section>)}</div>}
         </>}
       </>}
-      {asking && <Confirm title="Delete this document?" text={`${d.name} and everything read from it will be removed for good.`} button="Delete" busy={remove.isPending} error={remove.error} onYes={() => remove.mutate()} onClose={stopAsking} />}
+      {asking && <Confirm title="Delete this document?" text={`${d.name} moves to the bin. You can put it back for 30 days.`} button="Delete" busy={remove.isPending} error={remove.error} onYes={() => remove.mutate()} onClose={stopAsking} />}
     </Page>
   );
 }

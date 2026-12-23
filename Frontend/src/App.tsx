@@ -6,11 +6,15 @@ import { Ask } from "./ask/Ask";
 import { AskProvider, useAsk } from "./ask/state";
 import { clock, day, kindName, plural, waiting } from "./format";
 import { Menu, Modal, Popover, useAction } from "./overlays";
+import { Bin } from "./pages/Bin";
+import { Contracts } from "./pages/Contracts";
 import { DocumentPage } from "./pages/DocumentPage";
 import { Documents } from "./pages/Documents";
 import { History } from "./pages/History";
 import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
+import { Payments } from "./pages/Payments";
+import { Reports } from "./pages/Reports";
 import { Review } from "./pages/Review";
 import { SECTIONS, Settings } from "./pages/Settings";
 import { useSignOut } from "./session";
@@ -20,7 +24,8 @@ import { UploadProvider, useUploads } from "./uploads";
 
 const NAV: { to: string; text: string; icon: IconName }[] = [
   { to: "/", text: "Home", icon: "home" }, { to: "/ask", text: "Ask", icon: "ask" }, { to: "/documents", text: "Documents", icon: "docs" },
-  { to: "/review", text: "To review", icon: "inbox" }, { to: "/history", text: "History", icon: "history" }, { to: "/settings", text: "Settings", icon: "settings" },
+  { to: "/review", text: "To review", icon: "inbox" }, { to: "/payments", text: "Payments", icon: "rupee" }, { to: "/contracts", text: "Contracts", icon: "contract" },
+  { to: "/reports", text: "Reports", icon: "chart" }, { to: "/history", text: "History", icon: "history" }, { to: "/settings", text: "Settings", icon: "settings" },
 ];
 
 export function App() {
@@ -56,6 +61,8 @@ function Shell({ me }: { me: Me }) {
   const answering = useAsk().live.some((t) => !t.result);
   // A new page starts at the top. Back and Forward keep their place, and so does opening a row within a page.
   useEffect(() => { if (how === "PUSH") window.scrollTo(0, 0); }, [key, how]);
+  // On a phone both menus are wider than the screen: bring the current page into view.
+  useEffect(() => { document.querySelectorAll(".sidebar .active, .settings > nav .active").forEach((x) => x.scrollIntoView({ block: "nearest", inline: "center" })); }, [pathname]);
   useEffect(() => {
     const keys = (e: globalThis.KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector("dialog[open]")) setFinding(true); }
@@ -91,6 +98,10 @@ function Shell({ me }: { me: Me }) {
               <Route path="/documents" element={<Documents />} />
               <Route path="/documents/:id" element={<OneDocument />} />
               <Route path="/review" element={<Review />} />
+              <Route path="/payments" element={<Payments />} />
+              <Route path="/contracts" element={<Contracts />} />
+              <Route path="/reports" element={<Reports />} />
+              <Route path="/bin" element={<Bin />} />
               <Route path="/history/:id?" element={<History />} />
               <Route path="/settings" element={<Navigate to="/settings/account" replace />} />
               <Route path="/settings/:section" element={<Settings me={me} />} />
@@ -136,7 +147,7 @@ function Bell() {
         <>
           <h2>Notifications</h2>
           {data.map((n) => (
-            <Link key={n.id} to={n.doc_id ? `/documents/${n.doc_id}` : "/documents"} onClick={close} className="note">
+            <Link key={n.id} to={n.doc_id ? `/documents/${n.doc_id}` : n.kind === "reminder" ? "/payments" : "/documents"} onClick={close} className="note">
               <span className={`dot ${n.tone}`} /><span><b>{n.title}</b><span className="muted small">{n.text}</span></span><span className="muted small">{day(n.at) === "Today" ? clock(n.at) : day(n.at)}</span>
             </Link>
           ))}
@@ -155,7 +166,7 @@ function Finder({ onClose }: { onClose: () => void }) {
   const [at, setAt] = useState(0);
   const to = (path: string) => () => void go(path);
   const all: Found[] = [
-    ...NAV.map((n) => ({ text: n.text, type: "Page", icon: n.icon, open: to(n.to) })),
+    ...NAV.map((n) => ({ text: n.text, type: "Page", icon: n.icon, open: to(n.to) })), { text: "Bin", type: "Page", icon: "trash", also: "deleted documents", open: to("/bin") },
     ...(docs.data ?? []).map((d) => ({ text: d.name, type: kindName(d.kind), icon: "docs" as const, also: d.filename, open: to(`/documents/${d.id}`) })),
     ...(chats.data ?? []).map((c) => ({ text: c.title, type: "Chat", icon: "ask" as const, open: to(`/ask/${c.id}`) })),
     ...SECTIONS.map((s) => ({ text: s.text, type: "Setting", icon: "settings" as const, open: to(`/settings/${s.id}`) })),

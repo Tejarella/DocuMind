@@ -327,7 +327,7 @@ def test_spreadsheets(app, invoices):
 
 
 def test_backup_and_restore(app, contract, tmp_path, monkeypatch):
-    from app import backup
+    from app import backup, vault
     r = app.get("/api/export/backup.zip")
     (tmp_path / "b.zip").write_bytes(r.content)
     names = zipfile.ZipFile(tmp_path / "b.zip").namelist()
@@ -339,7 +339,7 @@ def test_backup_and_restore(app, contract, tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "DATA", data), monkeypatch.setattr(backup, "FILES", data / "files")
     kept = backup.restore(tmp_path / "b.zip")
     assert (kept / "documind.db").read_text() == "what was there before"
-    assert sqlite3.connect(data / "documind.db").execute("SELECT name FROM documents WHERE id = ?", (contract["id"],)).fetchone() == ("Nimbus MSA v2",)
+    assert vault.connect(data / "documind.db").execute("SELECT name FROM documents WHERE id = ?", (contract["id"],)).fetchone() == ("Nimbus MSA v2",)
 
     with zipfile.ZipFile(tmp_path / "bad.zip", "w") as z:     # a file that would land outside the folder
         for n in ("documind.db", "files.key", "jwt.key", "files/../../evil.enc"):
@@ -350,8 +350,8 @@ def test_backup_and_restore(app, contract, tmp_path, monkeypatch):
 
 def test_older_database_is_upgraded(tmp_path, monkeypatch):
     """A database from before roles were removed keeps its documents and people, and a full copy is kept."""
-    from sqlalchemy import create_engine, inspect
-    from app import db
+    from sqlalchemy import inspect
+    from app import db, vault
     path = tmp_path / "documind.db"
     con = sqlite3.connect(path)
     con.executescript("""
@@ -366,12 +366,12 @@ def test_older_database_is_upgraded(tmp_path, monkeypatch):
         INSERT INTO documents VALUES (3, 'a.pdf', 'A', 'x', 'policy', 'ready', '', '["Finance"]', 0, 0, '[]', 7, '2026-12-01 10:00:00');
         INSERT INTO rag_sessions VALUES ('one', 7, 'priya', '2026-12-01 10:00:00', '2026-12-01 10:05:00');""")
     con.close()
-    engine = create_engine(f"sqlite:///{path.as_posix()}")
+    engine = db.open_engine(f"sqlite:///{path.as_posix()}")
     monkeypatch.setattr(db, "engine", engine), monkeypatch.setattr(db, "DATA", tmp_path)
     db.init_db()
     db.init_db()                                              # a second start changes nothing
     copies = list((tmp_path / "backups").glob("*.db"))
-    assert len(copies) == 1 and sqlite3.connect(copies[0]).execute("SELECT count(*) FROM roles").fetchone() == (1,)
+    assert len(copies) == 1 and not vault.readable(copies[0]) and vault.connect(copies[0]).execute("SELECT count(*) FROM roles").fetchone() == (1,)
     assert not {"roles", "departments", "old_users"} & set(inspect(engine).get_table_names())
     with Session(bind=engine) as s:
         doc, person, chat = s.get(db.Document, 3), s.get(db.User, 7), s.get(db.RagSession, "one")

@@ -5,12 +5,16 @@ python-multipart
 httpx
 # --- database, login, encryption ---
 sqlalchemy>=2
+sqlcipher3
 pyjwt
 bcrypt
 cryptography
 # --- reading documents ---
 pymupdf
 python-docx
+openpyxl
+pillow
+pillow-heif
 opencv-python-headless
 rapidocr>=3
 onnxruntime
@@ -20,5 +24,8 @@ fastembed
 rank-bm25
 # --- checks ---
 rapidfuzz
+# --- phone upload, running without terminal windows ---
+segno
+pystray; sys_platform == "win32"
 # --- tests ---
 pytest

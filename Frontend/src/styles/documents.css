@@ -42,11 +42,11 @@
 .steps .run .mark { border-top-color: var(--accent); animation: spin .8s linear infinite; }
 
 /* all documents */
-.doc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 16px; }
+.doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 16px; }
 .doc-card { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; min-width: 0; transition: box-shadow .18s, border-color .18s; }
 .doc-card:hover { box-shadow: var(--shadow); }
 .doc-card.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.doc-card > a { display: block; color: var(--ink); font-weight: 400; }
+.doc-card > a { display: flex; flex-direction: column; height: 100%; color: var(--ink); font-weight: 400; }
 .doc-card > a:hover { text-decoration: none; }
 .doc-card > a:focus-visible { outline-offset: -2px; border-radius: 14px; }
 .doc-card .thumb { height: 146px; padding: 16px 32px 0; }
@@ -55,21 +55,26 @@
 .doc-card .thumb .paper { width: 100%; height: 150px; padding: 18px; gap: 9px; }
 .doc-card .thumb .paper i { height: 5px; }
 .doc-card .thumb .paper i:first-child { height: 8px; }
-.doc-card-text { padding: 12px 15px 14px; display: grid; gap: 3px; }
+.doc-card-text { padding: 12px 15px 14px; display: flex; flex-direction: column; gap: 3px; flex: 1; }
 .doc-card-text b { overflow-wrap: anywhere; }
-.doc-card-text .row { margin-top: 6px; }
+.doc-card-text .row { margin-top: auto; padding-top: 6px; }
 .doc-card input { position: absolute; left: 11px; top: 11px; width: 20px; height: 20px; opacity: 0; transition: opacity .15s; }
 .doc-card:hover input, .doc-card input:is(:checked, :focus-visible), .picking .doc-card input { opacity: 1; }
 .picked-bar { position: fixed; z-index: 8; bottom: calc(24px + var(--nav)); left: 220px; right: 0; margin: 0 auto; width: max-content; max-width: calc(100vw - 24px); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 9px 9px 9px 18px; box-shadow: var(--shadow); }
 
 /* one document */
-.being-read { display: flex; gap: 34px; max-width: 700px; }
+.being-read { display: flex; gap: 34px; }
 .being-read > div { flex: 1; }
 .doc-text { white-space: pre-wrap; line-height: 1.75; overflow-wrap: anywhere; }
-.text-pages { padding: 28px 34px; max-width: 800px; display: grid; gap: 28px; }
-.original { display: grid; gap: 18px; max-width: 860px; }
-.original img { width: 100%; display: block; background: #fff; }
-.invoice-view { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 30px; align-items: start; }
+.text-pages { padding: 28px 34px; display: grid; gap: 28px; }
+@media (min-width: 1200px) { .text-pages .doc-text { columns: 2; column-gap: 56px; } }
+/* Two pages next to each other, like an open book. A page that is alone stands in the middle. */
+.original { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; padding: 18px; background: var(--hover); border-radius: 14px; }
+.original img { width: calc(50% - 9px); max-width: 900px; display: block; background: #fff; }
+.original img:only-child { width: 100%; }
+/* The page is as tall as what was read from it, and scrolls inside. */
+.invoice-view { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 30px; }
+.invoice-view > div { display: flex; flex-direction: column; }
 .invoice-view form > h2 { margin: 26px 0 10px; }
 .lines { margin-top: 14px; }
 .lines.editing { table-layout: fixed; }
@@ -83,7 +88,7 @@
 .sums { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0; font-weight: 500; }
 .sums .icon { flex: none; margin-top: 1px; }
 .pay-to { margin-top: 12px; }
-.sheet { border: 1px solid var(--line); border-radius: 14px; overflow: auto; max-height: calc(100vh - 220px); min-height: 300px; background: var(--surface); }
+.sheet { border: 1px solid var(--line); border-radius: 14px; overflow: auto; flex: 1; height: 0; min-height: 440px; background: var(--surface); }
 .sheet-page { position: relative; transition: width .25s var(--ease); }
 .sheet-page img { width: 100%; display: block; }
 .pager { justify-content: space-between; margin-top: 10px; }
@@ -100,9 +105,13 @@
 .field p { grid-column: 2 / 4; font-size: 13.5px; color: var(--warn); }
 .checks { display: grid; gap: 7px; margin-bottom: 14px; }
 .checks li { display: flex; gap: 10px; }
-.contract-view { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 28px; align-items: start; }
-.contract-view > div:first-child { position: sticky; top: calc(var(--top) + 10px); max-height: calc(100vh - 100px); overflow: auto; }
-.contract-view h2 + p { margin: 2px 0 12px; }
+/* Both sides are equally tall, fit on the screen, and scroll on their own. */
+.contract-view { display: grid; grid-template: minmax(0, 1fr) / 370px minmax(0, 1fr); gap: 20px; max-height: max(460px, calc(100vh - var(--top) - 24px)); }
+.contract-view > div { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: auto; }
+.contract-view h2 { padding: 18px 16px 0; }
+.contract-view h2 + p { padding: 2px 16px 14px; }
+.contract-view .card .risk, .contract-view .card { border-radius: 0; }
+.contract-view > div > .card { border-width: 1px 0 0; }
 .contract-text { padding: 32px 40px; }
 .clause { display: grid; grid-template-columns: 50px minmax(0, 1fr); line-height: 1.8; margin-bottom: 18px; }
 .clause mark { -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 2px 0; border-radius: 3px; transition: background .3s, box-shadow .3s; }
@@ -143,11 +152,11 @@
 
 @media (max-width: 1100px) {
   .invoice-view, .contract-view { grid-template-columns: minmax(0, 1fr); }
-  .contract-view > div:first-child { position: static; max-height: none; }
-  .sheet { max-height: 70vh; }
+  .contract-view { grid-template-rows: auto; max-height: none; }
+  .sheet { flex: none; height: auto; max-height: 70vh; }
 }
 @media (max-width: 800px) {
-  .doc-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .doc-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   .doc-card .thumb { height: 116px; padding: 12px 20px 0; }
   .doc-card-text { padding: 10px 12px 12px; }
   .doc-card-text .row { flex-wrap: wrap; gap: 4px; }

@@ -5,7 +5,6 @@
 The search index is left out, because it is rebuilt from the database at startup.
 """
 import shutil
-import sqlite3
 import sys
 import tempfile
 import zipfile
@@ -13,6 +12,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
+from . import vault
 from .config import DATA, FILES
 
 DATABASE, KEYS = "documind.db", ("files.key", "jwt.key")
@@ -21,7 +21,7 @@ DATABASE, KEYS = "documind.db", ("files.key", "jwt.key")
 def make() -> Path:
     """Writes the zip to a temporary file. Whoever asked for it deletes it afterwards."""
     folder = Path(tempfile.mkdtemp(prefix="documind_backup_"))
-    with closing(sqlite3.connect(DATA / DATABASE)) as live, closing(sqlite3.connect(folder / DATABASE)) as copy:
+    with closing(vault.connect(DATA / DATABASE)) as live, closing(vault.connect(folder / DATABASE)) as copy:
         live.backup(copy)                            # a clean copy, even while DocuMind is writing
     target = folder / "backup.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:

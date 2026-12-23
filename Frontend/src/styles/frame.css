@@ -22,7 +22,7 @@
 kbd { margin-left: auto; font: inherit; font-size: 12.5px; white-space: nowrap; }
 .bell { position: relative; }
 .bell > i { position: absolute; top: 0; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--bad); color: var(--surface); font: 700 11px/17px "Figtree Variable", sans-serif; text-align: center; }
-main { padding: 18px 32px 90px; max-width: 1280px; }
+main { padding: 18px 32px 90px; }
 main.full { padding: 0; max-width: none; height: calc(100dvh - var(--top) - var(--nav)); }
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 22px; }
 .page-head p { margin-top: 6px; color: var(--muted); }

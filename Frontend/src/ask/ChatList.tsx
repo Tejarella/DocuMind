@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useDeferredValue, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, q } from "../api";
 import { daysAgo } from "../format";
+import { m } from "../more";
 import { Confirm, Menu, useAction } from "../overlays";
 import type { ChatInfo } from "../types";
 import { Icon, Problem } from "../ui";
@@ -14,11 +15,13 @@ export function ChatList({ current, onPick }: { current: string | null; onPick?:
   const { data, error, refetch } = useQuery(q.chats);
   const { live } = useAsk();
   const [text, setText] = useState("");
+  const words = useDeferredValue(text.trim());
+  const inside = useQuery(m.chatSearch(words)).data?.filter((c) => c.text) ?? [];           // found in a question or an answer
   const shown = (data ?? []).filter((c) => c.title.toLowerCase().includes(text.trim().toLowerCase()));
   return (
     <div className="chat-list">
       <Link className="btn new-chat" to="/ask" onClick={onPick}><Icon name="plus" />New chat</Link>
-      {(data?.length ?? 0) > 6 && <input className="input" type="search" placeholder="Find a chat" aria-label="Find a chat" value={text} onChange={(e) => setText(e.target.value)} />}
+      {(data?.length ?? 0) > 1 && <input className="input" type="search" placeholder="Search your chats" aria-label="Search your chats" value={text} onChange={(e) => setText(e.target.value)} />}
       {error && <Problem error={error} retry={() => void refetch()} />}
       <nav aria-label="Saved chats">
         {[...Map.groupBy(shown, when)].map(([name, chats]) => (
@@ -32,8 +35,14 @@ export function ChatList({ current, onPick }: { current: string | null; onPick?:
             ))}
           </section>
         ))}
+        {words.length > 1 && inside.length > 0 && (
+          <section>
+            <h3>In questions and answers</h3>
+            {inside.map((c) => <Link key={c.id} className="chat-found small" to={`/ask/${c.id}`} onClick={onPick}><b className="clip">{c.title}</b><span className="muted">{c.text.startsWith(c.title) ? c.text.slice(c.title.length) : c.text}</span></Link>)}
+          </section>
+        )}
+        {data && !shown.length && !(words.length > 1 && inside.length) && <p className="muted small none">{data.length ? "No chat has these words." : "Your chats will appear here."}</p>}
       </nav>
-      {data && !shown.length && <p className="muted small none">{data.length ? "No chat has this in its name." : "Your chats will appear here."}</p>}
     </div>
   );
 }
@@ -61,7 +70,7 @@ export function ChatMenu({ chat, current }: { chat: { id: string; title: string 
           onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = chat.title; e.currentTarget.blur(); } }} />
       )}
       <Menu label={`More for ${chat.title}`} side="right" groups={[
-        [{ text: "Rename", icon: "edit", onClick: () => setNaming(true) }], [{ text: "Delete", icon: "trash", danger: true, onClick: () => { remove.reset(); setDeleting(true); } }],
+        [{ text: "Rename", icon: "edit", onClick: () => setNaming(true) }, { text: "Save as Word", icon: "download", onClick: () => location.assign(`/api/chats/${chat.id}/answers.docx`) }], [{ text: "Delete", icon: "trash", danger: true, onClick: () => { remove.reset(); setDeleting(true); } }],
       ]} />
       {deleting && <Confirm title="Delete this chat?" text={`“${chat.title}” and its answers will be removed for good. Your documents stay.`} button="Delete" busy={remove.isPending} error={remove.error} onYes={() => remove.mutate()} onClose={keep} />}
     </>

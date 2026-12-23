@@ -46,6 +46,9 @@ const PATHS = {
   pause: "M9 6v12M15 6v12",
   person: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20a7.5 7.5 0 0 1 15 0",
   lines: "M5 6h14M5 11h14M5 16h9",
+  rupee: "M7 5h10M7 9h10M7 5h3.5a4 4 0 0 1 0 8H7l7 7",
+  contract: "M18 9V7l-4-4H6v18h5M9 9h5M9 13h3M14 20.5l.6-2.8 4.9-4.9 2.2 2.2-4.9 4.9z",
+  phone: "M8 3h8v18H8zM11.5 18h1",
 };
 export type IconName = keyof typeof PATHS;
 export const Icon = ({ name, flip }: { name: IconName; flip?: boolean }) => (
@@ -89,6 +92,11 @@ export function Thumb({ doc }: { doc: Doc }) {
     </span>
   );
 }
+
+/** One line in a card of settings. */
+export const Row = ({ title, note, children }: { title: string; note?: ReactNode; children?: ReactNode }) => (
+  <div className="setting"><div><b>{title}</b>{note && <p className="muted small">{note}</p>}</div>{children}</div>
+);
 
 export const Empty = ({ title, icon, children }: { title: string; icon?: IconName; children?: ReactNode }) => (
   <div className="empty">{icon && <Icon name={icon} />}<b>{title}</b>{children && <div className="muted">{children}</div>}</div>

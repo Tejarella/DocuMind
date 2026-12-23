@@ -12,6 +12,7 @@ import cv2
 import docx
 import pymupdf
 import numpy as np
+from PIL import Image
 
 from .config import MAX_PAGES
 
@@ -43,7 +44,17 @@ def sniff(data: bytes) -> str:
     for magic, kind in SIGNATURES.items():
         if data.startswith(magic):
             return kind
-    raise BadFile("Only PDF, JPG, PNG and Word (.docx) files are supported.")
+    if data[4:8] == b"ftyp" and data[8:12] in (b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"):
+        return "image"                               # HEIC, the photo format of iPhones
+    raise BadFile("Only PDF, JPG, PNG, HEIC and Word (.docx) files are supported.")
+
+
+def photo(data: bytes) -> Image.Image:
+    """Opens a photo, also one from an iPhone."""
+    if data[4:8] == b"ftyp":
+        import pillow_heif
+        return pillow_heif.read_heif(data).to_pillow()
+    return Image.open(io.BytesIO(data))
 
 
 # ---------- image cleanup ----------
@@ -156,7 +167,10 @@ def read(data: bytes) -> tuple[list[PageText], str]:
     """Returns the pages, and one line describing what was done."""
     kind = sniff(data)
     if kind == "image":
-        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        try:                                         # OpenCV can't open iPhone photos
+            img = cv2.cvtColor(np.asarray(photo(data).convert("RGB")), cv2.COLOR_RGB2BGR) if data[4:8] == b"ftyp" else cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        except (OSError, ValueError, RuntimeError):
+            img = None
         if img is None:
             raise BadFile("This image is damaged and can't be opened.")
         page, angle = _read_image(img)

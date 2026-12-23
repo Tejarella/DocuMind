@@ -12,7 +12,7 @@ const MOST = 9;                                    // more bars than this are ha
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 /** Periods people ask for. A financial year in India runs from April to March. */
-function periods(now = new Date()): { id: string; text: string; start: string; end: string }[] {
+export function periods(now = new Date()): { id: string; text: string; start: string; end: string }[] {
   const y = now.getFullYear(), m = now.getMonth(), quarter = m - (m % 3), fy = m >= 3 ? y : y - 1;
   const months = (id: string, text: string, first: number, n: number, year = y) => ({ id, text, start: iso(new Date(year, first, 1)), end: iso(new Date(year, first + n, 0)) });
   return [
@@ -30,8 +30,8 @@ const settingsOf = (c: ChartData): ChartSettings => ({
  * A chart of what was spent, with its own controls. `first` is what the assistant worked out: it stays as it was
  * until someone changes a setting, and from then on the numbers come straight from the server.
  */
-export function SpendChart({ first, by = "vendor", fixed, onPick }: { first?: ChartData; by?: ChartBy; fixed?: boolean; onPick?: (label: string, by: ChartBy) => void }) {
-  const begin = useMemo<ChartSettings>(() => (first ? settingsOf(first) : { by, measure: "amount", vendor: "", product: "", start: "", end: "" }), [first, by]);
+export function SpendChart({ first, by = "vendor", start = "", end = "", fixed, onPick }: { first?: ChartData; by?: ChartBy; start?: string; end?: string; fixed?: boolean; onPick?: (label: string, by: ChartBy) => void }) {
+  const begin = useMemo<ChartSettings>(() => (first ? settingsOf(first) : { by, measure: "amount", vendor: "", product: "", start, end }), [first, by, start, end]);
   const [set, setSet] = useState(begin);
   const [view, setView] = useState<"chart" | "table">("chart");
   const [custom, setCustom] = useState(false);

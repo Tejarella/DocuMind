@@ -8,12 +8,15 @@ import { useAction, useToast } from "../overlays";
 import { setPrefs, usePrefs, type Theme } from "../prefs";
 import { useSignOut } from "../session";
 import type { Me, SettingsInfo } from "../types";
-import { Empty, ErrorText, Icon, Page, PasswordInput, Problem, Skeleton, Switch, Tag } from "../ui";
+import { Empty, ErrorText, Icon, Page, PasswordInput, Problem, Row, Skeleton, Switch, Tag } from "../ui";
+import { BackupList, Computer, EmailImport, ProblemLog, Reminders, RunHistoryRow } from "./Upkeep";
 
 export const SECTIONS: { id: string; text: string; view: (me: Me) => ReactNode }[] = [
   { id: "account", text: "Account", view: (me) => <Account me={me} /> }, { id: "appearance", text: "Appearance", view: () => <Appearance /> },
   { id: "ai", text: "Reading and AI", view: () => <Reading /> }, { id: "accuracy", text: "Accuracy", view: () => <Accuracy /> },
-  { id: "data", text: "Your data", view: () => <Data /> }, { id: "log", text: "Activity log", view: () => <Log /> },
+  { id: "reminders", text: "Reminders", view: () => <Reminders /> }, { id: "email", text: "Email import", view: () => <EmailImport /> },
+  { id: "backups", text: "Backups", view: () => <BackupList /> }, { id: "computer", text: "This computer", view: () => <Computer /> },
+  { id: "data", text: "Your data", view: () => <Data /> }, { id: "log", text: "Activity log", view: () => <Log /> }, { id: "problems", text: "Problems", view: () => <ProblemLog /> },
 ];
 
 export function Settings({ me }: { me: Me }) {
@@ -32,9 +35,6 @@ export function Settings({ me }: { me: Me }) {
   );
 }
 
-const Row = ({ title, note, children }: { title: string; note?: ReactNode; children?: ReactNode }) => (
-  <div className="setting"><div><b>{title}</b>{note && <p className="muted small">{note}</p>}</div>{children}</div>
-);
 /** Loads the settings, and shows loading and errors in one place. */
 function WithSettings({ children }: { children: (s: SettingsInfo) => ReactNode }) {
   const { data, error, refetch } = useQuery(q.settings);
@@ -133,10 +133,7 @@ const Data = () => <WithSettings>{(s) => <>
     <Row title="All invoices" note="A spreadsheet with every field, amount and alert."><a className="btn" href="/api/export/invoices.csv" download><Icon name="download" />Download</a></Row>
     <Row title="History" note="A spreadsheet of your questions and uploads."><a className="btn" href="/api/export/history.csv" download><Icon name="download" />Download</a></Row>
   </div>
-  <h2>Backup</h2>
-  <div className="card">
-    <Row title="Full backup" note={<>Everything in one file: documents, answers and settings. Keep it in a safe place, because it holds the keys to your documents. To bring it back, run <code>python manage.py restore FILE</code>.</>}><a className="btn" href="/api/export/backup.zip" download><Icon name="download" />Download</a></Row>
-  </div>
+  <RunHistoryRow />
   <h2>Add files without this page</h2>
   <div className="card"><Row title="Inbox folder" note={<>Files you put in this folder are read by themselves.<br /><code>{s.inbox}</code></>}><CopyPath path={s.inbox} /></Row></div>
 </>}</WithSettings>;

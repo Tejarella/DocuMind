@@ -5,6 +5,7 @@ import { Link, useLocation } from "react-router";
 import { busy, q, uploadFile, useRefresh } from "./api";
 import { describe, duration, plural, progress, stepNow } from "./format";
 import { Modal, useToast } from "./overlays";
+import { FromPhone } from "./phone";
 import type { Doc } from "./types";
 import { Icon, Paper, StatusTag } from "./ui";
 
@@ -22,7 +23,7 @@ interface Uploads {
 const UploadContext = createContext<Uploads | null>(null);
 export const useUploads = () => useContext(UploadContext)!;
 
-export const ACCEPT = ".pdf,.png,.jpg,.jpeg,.docx";
+export const ACCEPT = ".pdf,.png,.jpg,.jpeg,.heic,.heif,.docx";
 const MAX_MB = 25;
 let nextKey = 1;
 
@@ -141,6 +142,7 @@ function UploadWindow({ items, onClose }: { items: Upload[]; onClose: () => void
   return (
     <Modal title="Add documents" onClose={onClose}>
       <DropZone onFiles={(files) => start(files)} />
+      <FromPhone />
       {items.length > 0
         ? <><UploadList items={items} onOpen={onClose} /><p className="muted small">You can close this window. The reading goes on by itself.</p></>
         : <p className="muted small after-zone">DocuMind reads each file on this computer, finds out what it is and checks it for you.</p>}

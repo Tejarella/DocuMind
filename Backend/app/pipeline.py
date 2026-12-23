@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from . import anomalies, contracts, extraction, history, llm, pii, reading, search, storage
+from . import anomalies, contract_check, contracts, extraction, history, llm, pii, reading, search, storage
 from .classify import classify
 from .config import DEFAULT_REVIEW_THRESHOLD, INBOX, JWT_SECRET, MAX_UPLOAD_MB
 from .db import Clause, Document, Invoice, Notice, Page, Session, audit, get_setting
@@ -154,7 +154,7 @@ def check_anomalies(s, doc):
     s.flush()
     settled = {f.kind for f in doc.flags if f.status != "open"}      # don't raise again what a person settled
     doc.flags = [f for f in doc.flags if f.status != "open"]
-    doc.flags += [f for f in anomalies.find_flags(s, doc.invoice) if f.kind not in settled]
+    doc.flags += [f for f in [*anomalies.find_flags(s, doc.invoice), *contract_check.find_flags(s, doc.invoice)] if f.kind not in settled]
     names = [f.kind for f in doc.flags if f.status == "open"]
     return None, "!" + ", ".join(names) if names else "Nothing unusual"
 

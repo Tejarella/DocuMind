@@ -8,15 +8,17 @@ import { createPortal } from "react-dom";
 import { ErrorText, Icon, type IconName } from "./ui";
 
 /* ---------- short messages at the bottom ---------- */
-const ToastContext = createContext<(text: string) => void>(() => {});
+/** `action` adds a button, such as Undo. */
+type Say = (text: string, action?: { text: string; run: () => void }) => void;
+const ToastContext = createContext<Say>(() => {});
 export const useToast = () => useContext(ToastContext);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
-  const show = useCallback((text: string) => setToast({ id: Date.now(), text }), []);
+  const [toast, setToast] = useState<{ id: number; text: string; action?: { text: string; run: () => void } } | null>(null);
+  const show = useCallback<Say>((text, action) => setToast({ id: Date.now(), text, action }), []);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.action ? 9000 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
   return (
@@ -24,7 +26,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toast-area" role="status">
         <AnimatePresence>
-          {toast && <motion.div key={toast.id} className="toast" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}>{toast.text}</motion.div>}
+          {toast && <motion.div key={toast.id} className="toast" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}>{toast.text}{toast.action && <button onClick={() => { setToast(null); toast.action!.run(); }}>{toast.action.text}</button>}</motion.div>}
         </AnimatePresence>
       </div>
     </ToastContext>

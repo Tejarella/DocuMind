@@ -15,11 +15,13 @@ from fastapi import Depends, FastAPI, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
+from sqlalchemy.orm import selectinload
 
-from . import chats, exports, extraction, history, llm, pipeline, search, spending, storage
+from . import (autobackup, autostart, chatfiles, chats, deadlines, errorlog, exports, extraction, history, library, llm, mailbox, phone, pipeline, recycle, reports,
+               search, spending, storage, upkeep)
 from .auth import COOKIE, change_password, current_user, db, ensure_account, login, token_for
 from .config import BACKEND, DEFAULT_REVIEW_THRESHOLD, INBOX, LLM_MODEL, MAX_UPLOAD_MB, TOKEN_HOURS
-from .db import Audit, Document, Feedback, Flag, Notice, Setting, TraceRow, User, audit, get_setting, init_db
+from .db import Audit, Clause, Document, Feedback, Flag, Notice, Page, Setting, TraceRow, User, audit, get_setting, init_db
 from .reading import BadFile
 from .wording import plural
 
@@ -28,12 +30,16 @@ from .wording import plural
 async def lifespan(_):
     logging.basicConfig(level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    errorlog.start()
     init_db()
     ensure_account()
     history.catch_up()
     pipeline.start()
+    for part in (deadlines, recycle, autobackup, mailbox):           # reminders, emptying the bin, daily backups, email
+        part.start()
     threading.Thread(target=search.warm_up, daemon=True).start()     # load search models in the background
     yield
+    phone.close()
     search.close()
 
 
@@ -55,6 +61,8 @@ app = FastAPI(title="DocuMind", lifespan=lifespan)
 app.add_middleware(SafeHeaders)
 app.include_router(chats.router)
 app.include_router(exports.router)
+for extra in (autobackup, autostart, chatfiles, deadlines, errorlog, library, mailbox, phone, recycle, reports, upkeep):
+    app.include_router(extra.router)
 
 
 @app.exception_handler(llm.LLMUnavailable)
@@ -128,7 +136,9 @@ def get_doc(s, doc_id) -> Document:
 
 
 def all_docs(s) -> list[Document]:
-    return s.scalars(select(Document).order_by(Document.id.desc())).all()
+    # Everything is fetched in a few questions to the database, not a few for each document. Long texts are left out.
+    parts = [selectinload(Document.pages).load_only(Page.number), selectinload(Document.clauses).load_only(Clause.risk), selectinload(Document.flags), selectinload(Document.invoice)]
+    return s.scalars(select(Document).order_by(Document.id.desc()).options(*parts)).all()
 
 
 def doc_out(d: Document):
@@ -214,12 +224,7 @@ def delete_document(doc_id: int, user: User = Depends(current_user), s=Depends(d
     if d.status in ("queued", "processing"):
         raise HTTPException(409, "Wait until processing has finished.")
     audit(s, user.username, "delete", d.name)
-    search.remove(d.id)
-    s.delete(d)
-    s.commit()
-    storage.delete_document(doc_id)
-    history.delete_document(doc_id)
-    return {"ok": True}
+    return {"ok": True, "bin_id": recycle.put(s, d)}
 
 
 # ---------- checking invoices ----------

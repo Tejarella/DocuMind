@@ -5,6 +5,7 @@ import { q } from "../api";
 import { useAsk } from "../ask/state";
 import { count, day, describe, join, plural, rupees, waiting } from "../format";
 import type { Doc, Me } from "../types";
+import { m, type Today } from "../more";
 import { Empty, Icon, Page, Paper, Problem, Skeleton, StatusTag } from "../ui";
 import { DropZone, useUploads } from "../uploads";
 import { barQuestion } from "../widgets";
@@ -17,10 +18,15 @@ export function Home({ me }: { me: Me }) {
   const hour = new Date().getHours();
   const askNow = (question: string) => { ask(question, null); void go("/ask"); };
   const o = overview.data, error = overview.error ?? docs.error;
+  const soon = useQuery(m.today).data?.items ?? [];
+  const both = soon.filter((x) => x.kind === "payment" || x.kind === "contract"), near = both.filter((x) => x.tone !== "plain");
 
   const all = docs.data ?? [];
   const look = all.filter((d) => d.status === "in_review" || d.status === "failed" || d.flags.length > 0 || d.on_hold || (d.risks.high > 0 && !d.superseded));
   const month = (n: number) => new Date(new Date().getFullYear(), new Date().getMonth() + n, 1).toLocaleDateString("en-IN", { month: "long" });
+  // The two lists next to each other are equally long. What comes later fills the first one.
+  const rows = Math.min(5, Math.max(3, look.length, near.length));
+  const dates = [...near.filter((x) => x.kind === "contract").slice(0, 2), ...near.filter((x) => x.kind === "payment"), ...both.filter((x) => x.tone === "plain").sort((a, b) => a.on!.localeCompare(b.on!))].slice(0, rows);
   const w = waiting(all, flags.data);
   const parts = [w.check && plural(w.check, "invoice to check", "invoices to check"), w.alerts && plural(w.alerts, "alert")].filter((x) => !!x) as string[];
   const risky = w.risky ? `${plural(w.risky, "contract has", "contracts have")} high risks` : "";
@@ -57,13 +63,28 @@ export function Home({ me }: { me: Me }) {
           <SpendChart by="vendor" fixed onPick={(label, by) => askNow(barQuestion(label, by))} />
         </div>
       )}
-      <div className="home-lists">
-        <DocList title="Needs a look" to="/review" link="Review all" docs={look.slice(0, 5)} loading={!docs.data} empty={<Empty icon="ok" title="You're all caught up">Doubtful fields, unusual invoices and risky contracts appear here.</Empty>} />
+      <div className={`home-lists${dates.length ? " three" : ""}`}>
+        {dates.length > 0 && <ComingUp items={dates} />}
+        <DocList title="Needs a look" to="/review" link="Review all" docs={look.slice(0, dates.length ? rows : 5)} loading={!docs.data} empty={<Empty icon="ok" title="You're all caught up">Doubtful fields, unusual invoices and risky contracts appear here.</Empty>} />
         <DocList title="Recently added" to="/documents" link="All documents" docs={all.slice(0, 5)} loading={!docs.data} dated empty={<Empty title="No documents yet" />} />
       </div>
     </Page>
   );
 }
+
+/** Payments that are due and contracts that end or renew soon. */
+const ComingUp = ({ items }: { items: Today["items"] }) => (
+  <section>
+    <div className="section-head"><h2>Payments and contracts</h2><Link to="/payments">All payments</Link></div>
+    <div className="card">
+      {items.map((x) => (
+        <Link key={x.kind + x.doc_id} className="item" to={`/documents/${x.doc_id}`}>
+          <span className={`event-icon ${x.tone}`}><Icon name={x.kind === "payment" ? "rupee" : "contract"} /></span><div><b className="clip">{x.title}</b><p className="muted small">{x.text}</p></div>
+        </Link>
+      ))}
+    </div>
+  </section>
+);
 
 function AskBar({ onAsk }: { onAsk: (question: string) => void }) {
   const [text, setText] = useState("");

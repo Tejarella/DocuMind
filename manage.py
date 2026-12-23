@@ -161,8 +161,10 @@ def setup(_):
     run(PYTHON, "-m", "scripts.download_models", cwd=BACKEND)
     print("[5/5] Creating practice documents...")
     run(PYTHON, "-m", "scripts.make_samples", cwd=BACKEND)
-    print("Setup finished. Open two terminals here and run one of these in each:\n\n"
-          "    python manage.py start\n    python manage.py page\n\nThen sign in as admin with the password test.")
+    if WINDOWS:
+        run(PYTHON, "-m", "app.autostart", cwd=BACKEND)
+    print("Setup finished. " + ("Open DocuMind with the icon on your desktop, or without it from two terminals here:" if WINDOWS else "Open two terminals here and run one of these in each:") +
+          "\n\n    python manage.py start\n    python manage.py page\n\nThen sign in as admin with the password test.")
 
 
 def start(args):

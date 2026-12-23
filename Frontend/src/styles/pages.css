@@ -44,7 +44,7 @@
 a.stat:hover { background: var(--hover); text-decoration: none; }
 .figures.wait i { height: 102px; margin: 0; background: var(--hover); animation: pulse 1.1s ease-in-out infinite alternate; }
 .home-charts, .home-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-bottom: 26px; }
-.home-lists { gap: 24px; align-items: start; }
+.home-lists { gap: 24px; }
 .home-charts .chart { display: flex; flex-direction: column; }
 .home-charts .chart-body { flex: 1; display: flex; flex-direction: column; }
 .home-charts .name-bars { flex: 1; align-content: space-evenly; }
@@ -79,7 +79,7 @@ a.stat:hover { background: var(--hover); text-decoration: none; }
 .timeline pre { margin: 0; }
 
 /* settings */
-.settings { display: grid; grid-template-columns: 190px minmax(0, 780px); gap: 36px; align-items: start; }
+.settings { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 36px; align-items: start; }
 .settings > nav { display: grid; gap: 2px; position: sticky; top: calc(var(--top) + 10px); }
 .settings > nav a { padding: 8px 12px; border-radius: 8px; color: var(--muted); font-weight: 500; }
 .settings > nav a:hover { background: var(--hover); text-decoration: none; }
@@ -91,12 +91,13 @@ a.stat:hover { background: var(--hover); text-decoration: none; }
 .setting + .setting { border-top: 1px solid var(--line); }
 .setting > div:first-child { min-width: 0; }
 .setting > :not(:first-child) { flex: none; }
-.password-form .password { max-width: 380px; }
+.password-form { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+.password-form > :not(label) { grid-column: 1 / -1; }
 .misses { display: grid; gap: 8px; overflow-wrap: anywhere; }
-.themes { display: flex; flex-wrap: wrap; gap: 16px; }
+.themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .themes label { display: grid; gap: 8px; text-align: center; font-weight: 500; cursor: pointer; }
 .themes input { position: absolute; opacity: 0; }
-.swatch { display: grid; grid-template-columns: 32px 1fr; width: 140px; height: 78px; border-radius: 11px; overflow: hidden; border: 1px solid var(--line); outline: 2px solid transparent; outline-offset: 2px; }
+.swatch { display: grid; grid-template-columns: 24% 1fr; height: 110px; border-radius: 11px; overflow: hidden; border: 1px solid var(--line); outline: 2px solid transparent; outline-offset: 2px; }
 .themes input:checked + .swatch { outline-color: var(--accent); }
 .themes input:focus-visible + .swatch { outline-width: 4px; }
 .swatch i:first-child { background: #fff; }
@@ -118,7 +119,7 @@ a.stat:hover { background: var(--hover); text-decoration: none; }
   .stat { padding: 12px 14px; }
   .stat b { font-size: 21px; }
   .first-steps { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .settings { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .settings, .password-form { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .settings > nav { position: static; display: flex; overflow-x: auto; padding: 1px; }
   .settings > nav a { white-space: nowrap; }
   .setting { flex-wrap: wrap; padding: 14px 16px; gap: 10px 24px; }

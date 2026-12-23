@@ -15,6 +15,7 @@ import "./styles/documents.css";
 import "./styles/ask.css";
 import "./styles/widgets.css";
 import "./styles/pages.css";
+import "./styles/more.css";
 
 applyPrefs();
 const client = new QueryClient({
