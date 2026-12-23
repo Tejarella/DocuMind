@@ -1,69 +1,77 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router";
-import { busy, q, uploadFile } from "./api";
-import { duration, fileSize, plural, progress } from "./format";
+import { Link, useLocation } from "react-router";
+import { busy, q, uploadFile, useRefresh } from "./api";
+import { describe, duration, plural, progress, stepNow } from "./format";
+import { Modal, useToast } from "./overlays";
 import type { Doc } from "./types";
-import { Icon, Modal, useMe, useToast } from "./ui";
+import { Icon, Paper, StatusTag } from "./ui";
 
-interface Item { key: number; file: File; departments: string[]; restricted: boolean; sent: number; docId?: number; seen?: boolean; error?: string }
+export interface Upload { key: number; file: File; inChat: boolean; sent: number; docId?: number; seen?: boolean; error?: string }
 
-const UploadContext = createContext<(files?: File[]) => void>(() => {});
-/** Opens the upload window, optionally with files already chosen. */
-export const useUpload = () => useContext(UploadContext);
+interface Uploads {
+  items: Upload[];
+  /** Opens the upload window. */
+  open: () => void;
+  /** Sends files right away and returns their keys. `inChat`: they are shown in the conversation instead of the corner. */
+  start: (files: Iterable<File>, inChat?: boolean) => number[];
+  /** Lets one page decide what happens with files that are dropped on it. */
+  takeDrops: (take: ((files: File[]) => void) | null) => void;
+}
+const UploadContext = createContext<Uploads | null>(null);
+export const useUploads = () => useContext(UploadContext)!;
 
-const ACCEPT = ".pdf,.png,.jpg,.jpeg,.docx";
+export const ACCEPT = ".pdf,.png,.jpg,.jpeg,.docx";
+const MAX_MB = 25;
 let nextKey = 1;
 
 export function UploadProvider({ children }: { children: ReactNode }) {
-  const { can } = useMe();
-  const client = useQueryClient();
-  const toast = useToast();
-  const [items, setItems] = useState<Item[]>([]);
-  const [staged, setStaged] = useState<File[] | null>(null);
+  const client = useQueryClient(), refresh = useRefresh(), toast = useToast();
+  const [items, setItems] = useState<Upload[]>([]);
+  const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [hidden, setHidden] = useState(false);
   const chain = useRef(Promise.resolve());
-  const allowed = can("upload");
-  const open = useCallback((files: File[] = []) => setStaged((old) => [...(old ?? []), ...files]), []);
+  const taker = useRef<((files: File[]) => void) | null>(null);
 
-  const patch = (key: number, change: Partial<Item>) => setItems((all) => all.map((x) => (x.key === key ? { ...x, ...change } : x)));
+  const patch = (key: number, change: Partial<Upload>) => setItems((all) => all.map((x) => (x.key === key ? { ...x, ...change } : x)));
 
-  function start(files: File[], departments: string[], restricted: boolean) {
-    const added = files.map((file) => ({ key: nextKey++, file, departments, restricted, sent: 0 }));
+  const start = useCallback((files: Iterable<File>, inChat = false) => {
+    const added: Upload[] = [...files].map((file) => ({
+      key: nextKey++, file, inChat, sent: 0, error: file.size > MAX_MB * 1_048_576 ? `This file is larger than ${MAX_MB} MB.` : undefined,
+    }));
     setItems((old) => [...added, ...old]);
     setHidden(false);
-    setStaged(null);
-    for (const it of added) {
+    for (const it of added.filter((x) => !x.error)) {
       // One at a time: the server reads them one by one anyway.
       chain.current = chain.current.then(async () => {
         try {
-          const doc = await uploadFile(it.file, departments, restricted, (sent) => patch(it.key, { sent }));
-          patch(it.key, { sent: 1 });
-          await client.invalidateQueries({ queryKey: q.docs.queryKey });      // so the list knows it before the tray looks it up
-          patch(it.key, { docId: doc.id, seen: doc.seen_before });
+          const doc = await uploadFile(it.file, (sent) => patch(it.key, { sent }));
+          await client.invalidateQueries({ queryKey: q.docs.queryKey });      // so the list knows it before anyone looks it up
+          patch(it.key, { sent: 1, docId: doc.id, seen: doc.seen_before });
         } catch (e) {
           patch(it.key, { error: (e as Error).message });
         }
       });
     }
-  }
+    return added.map((x) => x.key);
+  }, [client]);
 
-  const docs = useQuery({ ...q.docs, enabled: can("read") });
-  const byId = useMemo(() => new Map(docs.data?.map((d) => [d.id, d])), [docs.data]);
+  const docs = useQuery(q.docs);
   const reading = docs.data?.filter(busy).length ?? 0;
   const wasReading = useRef(0);
   useEffect(() => {
     // The server has finished a document, so everything worked out from it is out of date.
-    if (reading < wasReading.current) for (const k of ["overview", "flags", "doc", "traces"]) void client.invalidateQueries({ queryKey: [k] });
+    if (reading < wasReading.current) void refresh();
     wasReading.current = reading;
-  }, [reading, client]);
+  }, [reading, refresh]);
 
-  const live = items.filter((it) => !it.error && (!it.docId || (byId.has(it.docId) && busy(byId.get(it.docId)!)))).length;
+  const isLive = (it: Upload) => { const d = docs.data?.find((x) => x.id === it.docId); return !it.error && (!it.docId || (!!d && busy(d))); };
+  const live = items.filter(isLive).length;
   const wasLive = useRef(0);
   useEffect(() => {
-    if (!live && wasLive.current && hidden) toast("Your uploads have been read");
+    if (!live && wasLive.current && hidden) toast("Your files have been read");
     wasLive.current = live;
   }, [live, hidden, toast]);
 
@@ -78,7 +86,6 @@ export function UploadProvider({ children }: { children: ReactNode }) {
 
   // Files can be dropped anywhere in the app.
   useEffect(() => {
-    if (!allowed) return;
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files");
     const over = (e: DragEvent) => { if (hasFiles(e)) { e.preventDefault(); setDragging(true); } };
     const leave = (e: DragEvent) => { if (!e.relatedTarget) setDragging(false); };
@@ -86,89 +93,112 @@ export function UploadProvider({ children }: { children: ReactNode }) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDragging(false);
-      open([...e.dataTransfer!.files]);
+      const files = [...e.dataTransfer!.files];
+      if (taker.current) taker.current(files);
+      else start(files);
     };
     window.addEventListener("dragover", over);
     window.addEventListener("dragleave", leave);
     window.addEventListener("drop", drop);
     return () => { window.removeEventListener("dragover", over); window.removeEventListener("dragleave", leave); window.removeEventListener("drop", drop); };
-  }, [allowed, open]);
+  }, [start]);
 
+  const value = useMemo<Uploads>(() => ({ items, start, open: () => setOpen(true), takeDrops: (take) => { taker.current = take; } }), [items, start]);
+  const close = useCallback(() => setOpen(false), []);
+  // The chat shows its own files, so the corner only takes over once you leave it.
+  const inChatPage = useLocation().pathname.startsWith("/ask");
+  const shown = items.filter((it) => !(it.inChat && inChatPage));
   return (
-    <UploadContext value={open}>
+    <UploadContext value={value}>
       {children}
       <AnimatePresence>
-        {dragging && !staged && <motion.div className="drop-cover" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><Icon name="upload" /><b>Drop to add these files</b></motion.div>}
+        {dragging && (
+          <motion.div className="drop-cover" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <motion.span animate={{ y: [0, -8, 0] }} transition={{ repeat: Infinity, duration: 1.2 }}><Icon name="upload" /></motion.span>
+            <b>{taker.current ? "Drop to ask about these files" : "Drop to add these files"}</b>
+          </motion.div>
+        )}
       </AnimatePresence>
-      {staged && <UploadWindow files={staged} setFiles={setStaged} onStart={start} />}
-      <Tray items={items} byId={byId} live={live} hidden={hidden} onHide={() => setHidden(true)} onClear={() => setItems([])} />
+      {open && <UploadWindow items={shown} onClose={close} />}
+      <Tray items={open || hidden ? [] : shown} live={shown.filter(isLive).length} onHide={() => setHidden(true)} onClear={() => setItems((all) => all.filter((it) => !shown.includes(it)))} />
     </UploadContext>
   );
 }
 
-function UploadWindow({ files, setFiles, onStart }: { files: File[]; setFiles: (f: File[] | null) => void; onStart: (f: File[], d: string[], r: boolean) => void }) {
-  const { me, can } = useMe();
-  const departments = useQuery(q.departments);
-  const [shared, setShared] = useState<string[]>([]);
-  const [restricted, setRestricted] = useState(false);
-  const everyone = shared.includes("Everyone");
-  const close = useCallback(() => setFiles(null), [setFiles]);
-  const toggle = (name: string) => setShared((s) => (s.includes(name) ? s.filter((x) => x !== name) : [...s, name]));
-  const others = (departments.data ?? []).filter((d) => d.name !== me.department && !d.sees_all);
+/** A place to drop or choose files. What happens with them is up to the caller. */
+export function DropZone({ onFiles, small }: { onFiles: (files: File[]) => void; small?: boolean }) {
   return (
-    <Modal title="Upload documents" onClose={close}>
-      <label className="drop-zone">
-        <Icon name="upload" />
-        <span><b>{files.length ? "Add more files" : "Choose files or drop them here"}</b><span className="muted">PDFs, photos, scans and Word files, up to 25 MB each</span></span>
-        <input type="file" multiple accept={ACCEPT} onChange={(e) => { setFiles([...files, ...(e.target.files ?? [])]); e.target.value = ""; }} />
-      </label>
-      {files.length > 0 && (
-        <ul className="staged">
-          {files.map((f, i) => (
-            <li key={`${f.name}-${i}`}><Icon name="docs" /><span className="clip">{f.name}</span><span className="muted small">{fileSize(f.size)}</span>
-              <button className="icon-btn" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}><Icon name="close" /></button></li>
-          ))}
-        </ul>
-      )}
-      <fieldset>
-        <legend>Who else can see them, besides {me.department}?</legend>
-        {others.map((d) => <label key={d.id}><input type="checkbox" checked={everyone || shared.includes(d.name)} disabled={everyone} onChange={() => toggle(d.name)} />{d.name}</label>)}
-        <label><input type="checkbox" checked={everyone} onChange={() => toggle("Everyone")} />Everyone</label>
-      </fieldset>
-      {can("restricted") && <label className="check"><input type="checkbox" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />Restricted: department heads only</label>}
-      <div className="row end"><button className="btn primary" disabled={!files.length} onClick={() => onStart(files, everyone ? ["Everyone"] : shared, restricted)}>{files.length ? `Upload ${plural(files.length, "file")}` : "Upload"}</button></div>
+    <label className={`drop-zone${small ? " small-zone" : ""}`}>
+      <span className="drop-icon"><Icon name="upload" /></span>
+      <span><b>Choose files or drop them here</b><span className="muted small">PDFs, photos, scans and Word files, up to {MAX_MB} MB each</span></span>
+      <input type="file" multiple accept={ACCEPT} aria-label="Choose files" onChange={(e) => { onFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
+    </label>
+  );
+}
+
+function UploadWindow({ items, onClose }: { items: Upload[]; onClose: () => void }) {
+  const { start } = useUploads();
+  return (
+    <Modal title="Add documents" onClose={onClose}>
+      <DropZone onFiles={(files) => start(files)} />
+      {items.length > 0
+        ? <><UploadList items={items} onOpen={onClose} /><p className="muted small">You can close this window. The reading goes on by itself.</p></>
+        : <p className="muted small after-zone">DocuMind reads each file on this computer, finds out what it is and checks it for you.</p>}
     </Modal>
   );
 }
 
 /** Stays in the corner while you move between pages. */
-function Tray({ items, byId, live, hidden, onHide, onClear }: { items: Item[]; byId: Map<number, Doc>; live: number; hidden: boolean; onHide: () => void; onClear: () => void }) {
+function Tray({ items, live, onHide, onClear }: { items: Upload[]; live: number; onHide: () => void; onClear: () => void }) {
   return (
     <AnimatePresence>
-      {items.length > 0 && !hidden && (
+      {items.length > 0 && (
         <motion.section className="tray" aria-label="Uploads" initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 60, opacity: 0 }} transition={{ type: "spring", stiffness: 380, damping: 34 }}>
           <header><b role="status">{live ? `Reading ${plural(live, "file")}` : "All done"}</b><button className="link" onClick={live ? onHide : onClear}>{live ? "Hide" : "Clear"}</button></header>
-          <ul>{items.map((it) => <TrayRow key={it.key} item={it} doc={it.docId ? byId.get(it.docId) : undefined} />)}</ul>
+          <UploadList items={items} brief />
         </motion.section>
       )}
     </AnimatePresence>
   );
 }
 
-function TrayRow({ item, doc }: { item: Item; doc?: Doc }) {
-  const failed = item.error || (doc?.status === "failed" && doc.error);
-  const done = doc && !busy(doc) && !failed;
-  const step = doc?.steps.at(-1);
-  const text = failed || (item.docId && !doc ? "No longer in your documents" : item.seen && done ? "Uploaded before, so nothing was read again"
-    : done ? (doc.status === "in_review" ? "Read. Some fields need checking" : "Ready")
-    : doc ? step ? step.title : "Waiting for its turn"
-    : item.sent ? item.sent < 1 ? `Sending, ${Math.round(item.sent * 100)}%` : "Sent" : "Waiting to send");
-  const part = failed || (item.docId && !doc) ? 1 : doc ? 0.2 + 0.8 * progress(doc) : 0.2 * item.sent;
+export function UploadList({ items, brief, onOpen, actions }: { items: Upload[]; brief?: boolean; onOpen?: () => void; actions?: (d: Doc) => ReactNode }) {
+  return <ul className={`uploads${brief ? " brief" : ""}`}>{items.map((it) => <UploadRow key={it.key} item={it} brief={brief} onOpen={onOpen} actions={actions} />)}</ul>;
+}
+
+/** What can be said about an upload right now, and how far along it is (0 to 1). */
+export function uploadState(it: Upload, doc: Doc | undefined, loaded: boolean): { text: string; part: number; state: "busy" | "done" | "bad" } {
+  if (it.error) return { text: it.error, part: 1, state: "bad" };
+  if (!it.docId) return { text: it.sent === 0 ? "Waiting to send" : it.sent < 1 ? `Sending, ${Math.round(it.sent * 100)}%` : "Sent", part: 0.2 * it.sent, state: "busy" };
+  if (!doc) return loaded ? { text: "No longer in your documents", part: 1, state: "bad" } : { text: "Sent", part: 0.2, state: "busy" };
+  if (doc.status === "failed") return { text: doc.error, part: 1, state: "bad" };
+  if (busy(doc)) return { text: describe(doc), part: 0.2 + 0.8 * progress(doc), state: "busy" };
+  return { text: it.seen ? `Added before. ${describe(doc)}` : describe(doc), part: 1, state: "done" };
+}
+
+function UploadRow({ item, brief, onOpen, actions }: { item: Upload; brief?: boolean; onOpen?: () => void; actions?: (d: Doc) => ReactNode }) {
+  const docs = useQuery(q.docs);
+  const doc = docs.data?.find((d) => d.id === item.docId);
+  const { text, part, state } = uploadState(item, doc, !!docs.data);
+  const done = state === "done" && doc;
   return (
-    <motion.li layout="position">
-      <div className="row"><b className="clip">{item.file.name}</b>{doc && !busy(doc) && <Link to={`/documents/${doc.id}`}>Open</Link>}</div>
-      <p className={`small ${failed ? "bad-text" : "muted"}`}>{text}</p>
-      <div className={`bar${failed ? " bad" : ""}`}><motion.i initial={{ scaleX: 0 }} animate={{ scaleX: part }} transition={{ duration: 0.5 }} /></div>
+    <motion.li layout="position" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+      <span className={`upload-paper${state === "busy" && item.docId ? " reading" : ""}`}>
+        <Paper kind={doc?.kind ?? ""} />
+        {state !== "busy" && (
+          <motion.span className={`badge ${state === "bad" ? "bad" : doc?.status === "in_review" ? "warn" : ""}`} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 22 }}>
+            <Icon name={state === "bad" ? "close" : doc?.status === "in_review" ? "warn" : "ok"} />
+          </motion.span>
+        )}
+      </span>
+      <div className="upload-text">
+        <div className="row"><b className="clip">{done ? doc.name : item.file.name}</b>{done && !brief && <StatusTag doc={doc} />}</div>
+        <p className={`small ${state === "bad" ? "bad-text" : "muted"}`}>{text}</p>
+        {state !== "done" && <div className={`bar${state === "bad" ? " bad" : ""}`}><motion.i initial={{ scaleX: 0 }} animate={{ scaleX: part }} transition={{ duration: 0.5 }} /></div>}
+        {!brief && doc && busy(doc) && doc.steps.length > 0 && <Steps doc={doc} />}
+        {done && !brief && <div className="row upload-actions"><Link className="btn small-btn" to={`/documents/${doc.id}`} onClick={onOpen}>Open</Link>{actions ? actions(doc) : <Link className="btn small-btn" to={`/ask?doc=${doc.id}`} onClick={onOpen}>Ask about it</Link>}</div>}
+      </div>
+      {done && brief && <Link to={`/documents/${doc.id}`}>Open</Link>}
     </motion.li>
   );
 }
@@ -180,9 +210,15 @@ export function Steps({ doc }: { doc: Doc }) {
   return (
     <ol className="steps">
       {steps.map((s) => (
-        <motion.li key={s.title} className={s.state} layout="position" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <span className="mark">{s.state === "done" && <Icon name="ok" />}{s.state === "warn" && <Icon name="warn" />}{s.state === "bad" && <Icon name="close" />}</span>
-          <div><b>{s.title}</b>{s.note && <p className="muted small">{s.note}</p>}</div>
+        <motion.li key={s.title} className={s.state} layout="position" initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }}>
+          <span className="mark">
+            {s.state !== "run" && s.state !== "wait" && (
+              <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 520, damping: 24 }}>
+                <Icon name={s.state === "done" ? "ok" : s.state === "warn" ? "warn" : "close"} />
+              </motion.span>
+            )}
+          </span>
+          <div><b>{s.state === "run" ? stepNow(s.title) : s.title}</b>{s.note && <p className="muted small">{s.note}</p>}</div>
           {s.ms != null && <span className="muted small">{duration(s.ms)}</span>}
         </motion.li>
       ))}

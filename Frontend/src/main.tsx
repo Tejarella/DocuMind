@@ -6,9 +6,15 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { ApiError } from "./api";
 import { App } from "./App";
+import { ToastProvider } from "./overlays";
 import { applyPrefs, usePrefs } from "./prefs";
-import "./styles.css";
-import { ToastProvider } from "./ui";
+import "./styles/base.css";
+import "./styles/controls.css";
+import "./styles/frame.css";
+import "./styles/documents.css";
+import "./styles/ask.css";
+import "./styles/widgets.css";
+import "./styles/pages.css";
 
 applyPrefs();
 const client = new QueryClient({
@@ -17,6 +23,13 @@ const client = new QueryClient({
 
 function Root() {
   const { reduceMotion } = usePrefs();
-  return <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}><ToastProvider><BrowserRouter><App /></BrowserRouter></ToastProvider></MotionConfig>;
+  return (
+    <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>
+      <ToastProvider><BrowserRouter><App /></BrowserRouter></ToastProvider>
+    </MotionConfig>
+  );
 }
-createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={client}><Root /></QueryClientProvider></StrictMode>);
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode><QueryClientProvider client={client}><Root /></QueryClientProvider></StrictMode>,
+);

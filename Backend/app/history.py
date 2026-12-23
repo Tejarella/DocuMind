@@ -1,7 +1,7 @@
-"""Run history: a readable JSON file for every processed document and every question session.
+"""Chats, and "run history": a readable JSON file for every processed document and every chat.
 
     run history/documents/12_sharma_july.pdf.json
-    run history/rag sessions/3f2b8c1e-....json          (the session's UUID)
+    run history/rag sessions/3f2b8c1e-....json          (the chat's UUID)
 
 The database is the original. These files are copies written from it, so personal data is already masked in them.
 """
@@ -10,14 +10,14 @@ import logging
 import re
 import threading
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 
 from . import pii
-from .config import HISTORY, SESSION_BREAK_MINUTES
+from .config import HISTORY
 from .db import Document, RagSession, RagTurn, Session, User
 
 log = logging.getLogger("documind")
@@ -37,9 +37,18 @@ def _write(path: Path, data: dict):
         log.exception("Could not write %s", path)
 
 
+def _delete(paths):
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError:
+            log.exception("Could not delete %s", path)
+
+
 # ---------- documents ----------
 def _document_path(doc: Document) -> Path:
-    return DOCUMENTS / f"{doc.id}_{re.sub(r'[^\w.-]+', '_', doc.filename)[:100]}.json"
+    safe = re.sub(r"[^\w.-]+", "_", doc.filename)[:100]
+    return DOCUMENTS / f"{doc.id}_{safe}.json"
 
 
 def save_document(doc_id: int):
@@ -53,7 +62,7 @@ def save_document(doc_id: int):
         _write(_document_path(d), {
             "document_id": d.id, "filename": d.filename, "name": d.name, "kind": d.kind, "status": d.status, "error": d.error,
             "uploaded_by": uploader.username if uploader else None, "uploaded_at": d.created_at, "saved_at": datetime.now(),
-            "departments": d.departments, "restricted": d.restricted, "superseded": d.superseded, "sha256": d.sha256,
+            "superseded": d.superseded, "sha256": d.sha256,
             "invoice": {k: getattr(inv, k) for k in ("vendor", "gstin", "invoice_no", "invoice_date", "subtotal", "tax", "total",
                                                      "items", "confidence", "checks", "account_last4")} if inv else None,
             "clauses": [{k: getattr(c, k) for k in ("number", "page", "text", "risk", "title", "why", "fix")} for c in d.clauses],
@@ -63,11 +72,7 @@ def save_document(doc_id: int):
 
 
 def delete_document(doc_id: int):
-    for path in DOCUMENTS.glob(f"{doc_id}_*.json"):
-        try:
-            path.unlink()
-        except OSError:
-            log.exception("Could not delete %s", path)
+    _delete(DOCUMENTS.glob(f"{doc_id}_*.json"))
 
 
 def catch_up():
@@ -79,25 +84,66 @@ def catch_up():
         save_document(doc_id)
 
 
-# ---------- question sessions ----------
-def record_question(user: User, question: str, result: dict, new_session=False) -> str:
-    """Add one question and its result to the person's session. Returns the session's UUID.
+# ---------- chats ----------
+def title_of(chat: RagSession) -> str:
+    return chat.title or (chat.turns[0].question if chat.turns else "New chat")
 
-    Questions belong together until there is a long enough break, or until new_session asks for a fresh start."""
+
+def open_chat(user: User, chat_id: str | None, question: str) -> tuple[str, str, dict | None]:
+    """The chat to add to, a new one if none is given. Returns its id, its title and the last answered question."""
     now = datetime.now()
     with _lock, Session() as s:
-        session = None if new_session else s.scalar(
-            select(RagSession).where(RagSession.user_id == user.id, RagSession.username == user.username,
-                                     RagSession.last_at > now - timedelta(minutes=SESSION_BREAK_MINUTES))
-            .order_by(RagSession.last_at.desc()).limit(1))
-        if not session:
-            session = RagSession(id=str(uuid.uuid4()), user_id=user.id, username=user.username, started_at=now)
-            s.add(session)
-        session.last_at = now
-        session.turns.append(RagTurn(question=pii.mask(question)[0], result=jsonable_encoder(result), created_at=now))
+        chat = s.get(RagSession, chat_id) if chat_id else None
+        if not chat:
+            chat = RagSession(id=str(uuid.uuid4()), user_id=user.id, username=user.username, started_at=now, title=pii.mask(" ".join(question.split()))[0][:80])
+            s.add(chat)
+        chat.last_at = now
+        answered = next((t for t in reversed(chat.turns) if t.result.get("kind") == "answer"), None)
         s.commit()
-        _write(SESSIONS / f"{session.id}.json", {
-            "session_id": session.id, "user": session.username, "started_at": session.started_at, "last_question_at": session.last_at,
-            "questions": [{"number": n, "asked_at": t.created_at, "question": t.question, "result": t.result}
-                          for n, t in enumerate(session.turns, 1)]})
-        return session.id
+        return chat.id, title_of(chat), answered and {"question": answered.question, **answered.result}
+
+
+def add_turn(chat_id: str, question: str, result: dict) -> dict | None:
+    """Saves one question with its answer. Returns it as the page shows it; None if the chat was deleted meanwhile."""
+    with _lock, Session() as s:
+        chat = s.get(RagSession, chat_id)
+        if not chat:
+            return None
+        chat.last_at = datetime.now()
+        turn = RagTurn(question=pii.mask(question)[0], result=jsonable_encoder(result), created_at=chat.last_at)
+        chat.turns.append(turn)
+        s.commit()
+        _save_chat(chat)
+        return turn_out(turn)
+
+
+def turn_out(t: RagTurn) -> dict:
+    return {"id": t.id, "question": t.question, "result": t.result, "at": t.created_at}
+
+
+def rename_chat(chat_id: str, title: str) -> bool:
+    with _lock, Session() as s:
+        chat = s.get(RagSession, chat_id)
+        if not chat:
+            return False
+        chat.title = title
+        s.commit()
+        _save_chat(chat)
+        return True
+
+
+def delete_chat(chat_id: str) -> bool:
+    with _lock, Session() as s:
+        chat = s.get(RagSession, chat_id)
+        if not chat:
+            return False
+        s.delete(chat)
+        s.commit()
+        _delete(SESSIONS.glob(f"{chat_id}.json"))
+        return True
+
+
+def _save_chat(chat: RagSession):
+    _write(SESSIONS / f"{chat.id}.json", {
+        "session_id": chat.id, "title": title_of(chat), "user": chat.username, "started_at": chat.started_at, "last_question_at": chat.last_at,
+        "questions": [{"number": n, "asked_at": t.created_at, "question": t.question, "result": t.result} for n, t in enumerate(chat.turns, 1)]})

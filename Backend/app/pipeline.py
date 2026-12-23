@@ -12,7 +12,7 @@ from sqlalchemy import select
 from . import anomalies, contracts, extraction, history, llm, pii, reading, search, storage
 from .classify import classify
 from .config import DEFAULT_REVIEW_THRESHOLD, INBOX, JWT_SECRET, MAX_UPLOAD_MB
-from .db import Clause, Department, Document, Invoice, Page, Session, audit, get_setting
+from .db import Clause, Document, Invoice, Notice, Page, Session, audit, get_setting
 from .tracing import Trace
 
 log = logging.getLogger("documind")
@@ -21,7 +21,7 @@ MAX_TRIES = 3
 
 
 # ---------- accepting a file ----------
-def accept(s, filename: str, data: bytes, departments: list[str], restricted=False, user_id=None) -> Document:
+def accept(s, filename: str, data: bytes, user_id=None) -> Document:
     if not data:
         raise reading.BadFile("This file is empty.")
     if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
@@ -29,7 +29,7 @@ def accept(s, filename: str, data: bytes, departments: list[str], restricted=Fal
     reading.sniff(data)
     name = Path(filename).name[:150] or "document"
     doc = Document(filename=name, name=Path(name).stem.replace("_", " "), sha256=hashlib.sha256(data).hexdigest(),
-                   departments=departments, restricted=restricted, uploaded_by=user_id, steps=[])
+                   uploaded_by=user_id, steps=[])
     s.add(doc)
     s.flush()
     storage.save(f"{doc.id}_original", data)
@@ -97,7 +97,7 @@ def process(s, doc: Document, trace: Trace):
 
     def do_index():
         index_document(s, doc)
-        return None, f"{len(doc.chunks)} passage{'s' if len(doc.chunks) != 1 else ''}, visible to {', '.join(doc.departments)}"
+        return None, f"{len(doc.chunks)} passage{'s' if len(doc.chunks) != 1 else ''} ready for questions"
     p.run("Added to search", do_index, "search")
     if doc.status == "processing":
         doc.status = "ready"
@@ -159,6 +159,24 @@ def check_anomalies(s, doc):
     return None, "!" + ", ".join(names) if names else "Nothing unusual"
 
 
+def notify(s, doc):
+    """A line for the bell in the page: what became of this document, and whether it needs someone."""
+    alerts = [f.kind for f in doc.flags if f.status == "open"]
+    high = sum(c.risk == "high" for c in doc.clauses)
+    if doc.status == "failed":
+        tone, text = "bad", doc.error
+    elif alerts:
+        tone, text = "bad", ", ".join(alerts)
+    elif doc.status == "in_review":
+        tone, text = "warn", "Some fields need checking"
+    elif high:
+        tone, text = "warn", f"{high} high-risk clause{'s' if high > 1 else ''}"
+    else:
+        tone, text = "good", "Read, and ready for questions"
+    doc.notices = [*(n for n in doc.notices if n.kind != "reading"), Notice(kind="reading", title=doc.name, text=text, tone=tone)]
+    s.commit()
+
+
 def index_document(s, doc):
     if doc.clauses:
         passages = [(c.page, part) for c in doc.clauses for part in search.split(f"{c.number} {c.text}".strip())]
@@ -194,6 +212,7 @@ def work_on(doc_id: int):
                     s.commit()
                     break
                 time.sleep(2 * attempt)
+        notify(s, doc)
         trace.save()
     history.save_document(doc_id)
 
@@ -208,24 +227,22 @@ def _worker():
 
 
 def _watch_inbox():
-    """Files dropped into data/inbox/<Department>/ are uploaded for that department."""
+    """Files dropped into data/inbox, or a folder inside it, are uploaded by themselves."""
+    rejected = INBOX / "rejected"
     while True:
         try:
-            with Session() as s:
-                for dept in s.scalars(select(Department)):
-                    folder = INBOX / dept.name
-                    folder.mkdir(parents=True, exist_ok=True)
-                    for f in folder.iterdir():
-                        if not f.is_file() or time.time() - f.stat().st_mtime < 3:    # may still be copying
-                            continue
-                        try:
-                            accept(s, f.name, f.read_bytes(), [dept.name])
-                            audit(s, "inbox", "upload", f.name)
-                            s.commit()
-                            f.unlink()                    # the encrypted copy is stored now
-                        except reading.BadFile:
-                            (folder / "rejected").mkdir(exist_ok=True)
-                            f.replace(folder / "rejected" / f.name)
+            for f in INBOX.rglob("*"):
+                if not f.is_file() or rejected in f.parents or time.time() - f.stat().st_mtime < 3:    # may still be copying
+                    continue
+                with Session() as s:
+                    try:
+                        accept(s, f.name, f.read_bytes())
+                        audit(s, "inbox", "upload", f.name)
+                        s.commit()
+                        f.unlink()                    # the encrypted copy is stored now
+                    except reading.BadFile:
+                        rejected.mkdir(exist_ok=True)
+                        f.replace(rejected / f.name)
         except Exception:
             log.exception("Inbox watcher error")
         time.sleep(5)

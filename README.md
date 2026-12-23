@@ -9,47 +9,68 @@ New to all this? Read [LEARN.md](LEARN.md): it explains every part in plain word
 
 You need [Python 3.10+](https://www.python.org/downloads/), [Node.js 22+](https://nodejs.org) and [Ollama](https://ollama.com). Docker is not needed.
 
-Open a terminal in this folder:
+1. Open a terminal in this folder and run `python manage.py setup`. You do this **once**. It downloads about 3 GB.
+2. Run `python manage.py start`. This is the backend, on port 8000.
+3. Open a second terminal in this folder and run `python manage.py page`. Your browser opens http://127.0.0.1:4173.
+4. Sign in as `admin` with the password `test`, and upload files from the `samples` folder.
 
-1. `python manage.py setup`, **once**. It downloads about 3 GB, creates practice accounts and **prints their password: write it down**.
-2. `python manage.py start`. Your browser opens http://127.0.0.1:8000. Keep the terminal open; Ctrl+C stops the app.
-   Lost the password? `python manage.py reset-password` sets a new one.
-3. Sign in as `priya` and upload files from the `samples` folder.
+Keep both terminals open while you use DocuMind. Ctrl+C stops either one.
 
-| Username | Who | Try this |
-|---|---|---|
-| `priya` | Finance manager | everything: upload, ask, review, hold a payment |
-| `rahul` | Finance member | upload and ask, but no original page images or invoice alerts |
-| `arjun` | HR manager | can't see Finance's documents, even through questions |
-| `meera` | System admin | manages people and settings, can't open documents |
+**The account:** there is one, and it can use everything. You change its password in Settings > Account. If you forget it,
+`python manage.py reset-password` puts the first one back. To use another name or first password, write
+`ADMIN_USERNAME=...` and `ADMIN_PASSWORD=...` on two lines of a file named `.env` in this folder, run
+`python manage.py reset-password`, and start the backend again.
+
+## What you can ask
+
+Answers come only from your documents. If they don't hold the answer, DocuMind says so.
+
+| Ask | What comes back |
+|---|---|
+| What are the payment terms with Nimbus? | A short answer. Click its number to see the page it came from |
+| Show spend by vendor | A chart you can change: by month or product, another period, GST, as a table or spreadsheet |
+| Total spend with Kaveri | One number, and the invoices behind it |
+| Show SOS-2026-0711 | The invoice: its items, its alerts and a picture of the page |
+| What are the risks in Nimbus MSA v2? | The risky clauses, and what to ask for instead |
+| Compare Nimbus MSA v1 and v2 | Every changed word, marked |
+| What needs my attention? | Doubtful fields and unusual invoices, which you can settle right there |
+
+You can also drop a file into the question box and ask about it.
 
 ## Change the web page
 
-`Frontend/src` holds the React + TypeScript code. While DocuMind is running, `npm run dev` in `Frontend` shows your changes at once.
-`python manage.py start` rebuilds the page by itself when its code has changed.
-
-To run the two parts in separate terminals: `python manage.py start --no-browser` for the backend on port 8000, and
-`npm run preview` in `Frontend` for the page on http://127.0.0.1:4173.
+`Frontend/src` holds the React + TypeScript code. Run `npm run dev` in `Frontend` in place of step 3: it uses the same address and
+shows your changes at once. `python manage.py page` builds the page again by itself when its code has changed.
 
 ## If it is slow
 
-The language model needs about 3 GB of free memory. On this laptop an invoice takes 30 to 60 seconds and an answer 5 to 40.
-When Chrome or other big programs fill the memory it becomes several times slower, so close them first.
+The language model needs about 3 GB of free memory. When Chrome or other big programs fill the memory it becomes several times
+slower, so close them first. On this laptop:
+
+- A PDF invoice takes about 10 seconds to read, a photo about 30.
+- Charts, lists and comparisons appear at once.
+- An answer written by the model takes 2 to 15 seconds, or up to 30 when the model has to load first.
+
+## Backup
+
+Settings > Your data makes a full backup in one file. It holds the keys to your documents too, so keep it somewhere safe.
+To bring it back, stop the backend and run `python manage.py restore FILE`. What was there before is moved aside, not deleted.
 
 ## Run history
 
 Results are also saved as readable JSON files in the `run history` folder. The database (SQLite) stays the original.
 
-- `documents`: one file per upload, written when processing ends and updated after a review. Deleting a document deletes its file.
-- `rag sessions`: one file per question session, named by its UUID. A new session starts after 30 minutes without a question.
+- `documents`: one file per upload, written when processing ends and updated after a review.
+- `rag sessions`: one file per chat, named by its UUID.
 
-Personal data is masked in these files, but they aren't encrypted and anyone who can open the folder can read them.
+Deleting a document or a chat deletes its file too. Personal data is masked in these files, but they aren't encrypted and anyone
+who can open the folder can read them.
 
 ## Check it
 
 ```
-.venv\Scripts\python -m pytest Backend/tests -q      rem tests, under a minute or so
-python manage.py evaluate                            rem scores the real models; close the app first
+.venv\Scripts\python -m pytest Backend/tests -q      rem tests, about a minute
+python manage.py evaluate                            rem scores the real models; close the app first, to free memory
 ```
 
 ## What is simpler than the original design
@@ -64,8 +85,8 @@ python manage.py evaluate                            rem scores the real models;
 | Phoenix | own `tracing.py` + History page | Shows the same idea with nothing extra running. |
 | Fine-tuned clause model (CUAD) | written rules | Works with no training data. Good first machine-learning project later. |
 | Isolation Forest | compare with vendor's median | Needs far more invoices per vendor to be useful. |
-| LLM writes SQL | LLM fills a form, code writes the SQL | The 3B model made confident mistakes. Revisit with a bigger model. |
-| LangGraph agent | clause-by-clause comparison | Exact and instant for the one multi-step task in the design. |
+| LLM writes SQL | rules or the LLM fill in a form, code writes the SQL | The 3B model made confident mistakes. Revisit with a bigger model. |
+| LangGraph agent | fixed rules choose what to do | Instant, and the same question always takes the same route. |
 | RAGAS, MLflow, CI | `Backend/eval/run.py` | Add when you start comparing models. |
 
 **Not built:** virus scanning (ClamAV), email inbox watching, automatic backups, retraining from corrections (they are
@@ -73,7 +94,8 @@ saved in the `feedback` table, ready for it).
 
 ## Before using it for real documents
 
+- **Change the password.** `test` is written in this file, so anyone can know it.
 - The encryption keys sit in `Backend/data` beside the files they protect. That guards a copied file, not a stolen laptop: turn on BitLocker.
-- It listens only on this computer. To share it on a network, put HTTPS in front first.
-- Back up the whole `Backend/data` folder. Without its `.key` files the documents can't be opened.
+- It listens only on this computer. To share it on a network, put HTTPS in front first, and remember that everyone who signs in sees everything.
+- Make backups. Without the `.key` files in `Backend/data` the documents can't be opened.
 - Contract flags come from simple rules and can miss things. They don't replace a lawyer.
