@@ -1,10 +1,12 @@
 """Database tables. Each class is one table; each attribute is one column."""
+import sqlite3
+from contextlib import closing
 from datetime import date, datetime
 
 from sqlalchemy import JSON, Date, ForeignKey, String, Text, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
-from .config import DATABASE_URL
+from .config import DATA, DATABASE_URL
 
 engine = create_engine(DATABASE_URL)
 Session = sessionmaker(engine, expire_on_commit=False)
@@ -21,31 +23,13 @@ class Base(DeclarativeBase):
     pass
 
 
-class Department(Base):
-    __tablename__ = "departments"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(60), unique=True)
-    sees_all: Mapped[bool] = mapped_column(default=False)
-    roles: Mapped[list["Role"]] = relationship(cascade="all, delete-orphan", order_by="Role.id")
-
-
-class Role(Base):
-    __tablename__ = "roles"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
-    name: Mapped[str] = mapped_column(String(60))
-    level: Mapped[str] = mapped_column(String(20))   # a key of access.LEVELS
-    department: Mapped[Department] = relationship(back_populates="roles")
-
-
 class User(Base):
+    """Only the account named in config.py can sign in. Others are kept so old records still show who did what."""
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(80))
     username: Mapped[str] = mapped_column(String(30), unique=True)
-    password_hash: Mapped[str]
-    role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"))
-    role: Mapped[Role] = relationship()
+    name: Mapped[str] = mapped_column(String(80))
+    password_hash: Mapped[str] = mapped_column(default="")
 
 
 class Document(Base):
@@ -57,8 +41,6 @@ class Document(Base):
     kind: Mapped[str] = mapped_column(default="")    # invoice, contract, policy, other
     status: Mapped[str] = mapped_column(default="queued")  # queued, processing, in_review, ready, failed
     error: Mapped[str] = mapped_column(default="")
-    departments: Mapped[list] = mapped_column(JSON)  # who may see it, e.g. ["Finance"]
-    restricted: Mapped[bool] = mapped_column(default=False)
     superseded: Mapped[bool] = mapped_column(default=False)
     steps: Mapped[list] = mapped_column(JSON, default=list)
     uploaded_by: Mapped[int | None]
@@ -67,6 +49,7 @@ class Document(Base):
     clauses: Mapped[list["Clause"]] = relationship(cascade="all, delete-orphan", order_by="Clause.id")
     chunks: Mapped[list["Chunk"]] = relationship(cascade="all, delete-orphan")
     flags: Mapped[list["Flag"]] = relationship(cascade="all, delete-orphan", back_populates="document")
+    notices: Mapped[list["Notice"]] = relationship(cascade="all, delete-orphan")
     invoice: Mapped["Invoice | None"] = relationship(cascade="all, delete-orphan", back_populates="document")
 
 
@@ -131,6 +114,19 @@ class Flag(Base):
     document: Mapped[Document] = relationship(back_populates="flags")
 
 
+class Notice(Base):
+    """One line behind the bell."""
+    __tablename__ = "notices"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(default="reading")    # reading: what became of a document. Each one has only its latest.
+    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id"), index=True)
+    title: Mapped[str]
+    text: Mapped[str]
+    tone: Mapped[str]                                # good, warn or bad
+    read: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(default=datetime.now)
+
+
 class Feedback(Base):
     """Reviewer corrections and answer ratings: tomorrow's training data."""
     __tablename__ = "feedback"
@@ -150,7 +146,7 @@ class TraceRow(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str]                                # question or document
     title: Mapped[str]
-    outcome: Mapped[str]                             # ok, blocked, not_found, error
+    outcome: Mapped[str]                             # ok, blocked, not_found, stopped, error
     total_ms: Mapped[int]
     spans: Mapped[list] = mapped_column(JSON)
     user_id: Mapped[int | None]
@@ -158,11 +154,12 @@ class TraceRow(Base):
 
 
 class RagSession(Base):
-    """Questions one person asked in one sitting. See history.py."""
+    """One chat on the Ask page. See history.py."""
     __tablename__ = "rag_sessions"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)    # a UUID, also the name of its JSON file
+    title: Mapped[str] = mapped_column(default="")   # empty: the first question is shown instead
     user_id: Mapped[int] = mapped_column(index=True)
-    username: Mapped[str]                            # kept, so the history still reads well if the account is removed
+    username: Mapped[str]
     started_at: Mapped[datetime]
     last_at: Mapped[datetime]
     turns: Mapped[list["RagTurn"]] = relationship(cascade="all, delete-orphan", order_by="RagTurn.id")
@@ -193,7 +190,43 @@ class Setting(Base):
 
 
 def init_db():
+    upgrade()
     Base.metadata.create_all(engine)
+
+
+def upgrade():
+    """Brings a database from an earlier version up to date. A full copy of it is kept in data/backups first."""
+    if engine.dialect.name != "sqlite" or not engine.url.database:
+        return
+    with closing(sqlite3.connect(engine.url.database, isolation_level=None)) as con:
+        def columns(table):
+            return {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+        steps = []
+        if "departments" in columns("documents"):          # before roles and departments were removed
+            steps += ["ALTER TABLE documents DROP COLUMN departments", "ALTER TABLE documents DROP COLUMN restricted"]
+        if "role_id" in columns("users"):                  # SQLite can't drop a column that points to another table
+            steps += ["ALTER TABLE users RENAME TO old_users",
+                      "CREATE TABLE users (id INTEGER NOT NULL PRIMARY KEY, username VARCHAR(30) NOT NULL UNIQUE, "
+                      "name VARCHAR(80) NOT NULL, password_hash VARCHAR NOT NULL)",
+                      "INSERT INTO users SELECT id, username, name, '' FROM old_users",
+                      "DROP TABLE old_users", "DROP TABLE roles", "DROP TABLE departments"]
+        if columns("rag_sessions") and "title" not in columns("rag_sessions"):
+            steps += ["ALTER TABLE rag_sessions ADD COLUMN title VARCHAR NOT NULL DEFAULT ''"]
+        if not steps:
+            return
+        copy = DATA / "backups" / f"before-upgrade-{datetime.now():%Y%m%d-%H%M%S}.db"
+        copy.parent.mkdir(exist_ok=True)
+        with closing(sqlite3.connect(copy)) as kept:
+            con.backup(kept)
+        con.execute("PRAGMA foreign_keys=OFF")
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            for step in steps:
+                con.execute(step)
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
 
 
 def get_setting(s, key, default):

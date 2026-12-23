@@ -1,4 +1,8 @@
-"""Login: bcrypt password hashes, and a signed token (JWT) kept in a cookie."""
+"""Sign-in: one account, a bcrypt password hash, and a signed token (JWT) kept in a cookie.
+
+    python -m app.auth       puts the password back to the starting one (see config.py)
+"""
+import hashlib
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -7,43 +11,82 @@ import jwt
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 
-from .access import can
-from .config import JWT_SECRET, TOKEN_HOURS
-from .db import Session, User
+from .config import ADMIN_PASSWORD, ADMIN_USERNAME, JWT_SECRET, TOKEN_HOURS
+from .db import Session, User, audit, init_db
 
 COOKIE = "documind_token"
-_failures: dict[str, list[float]] = {}      # username -> times of recent wrong passwords
+_failures: list[float] = []                  # times of recent wrong tries
 
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+    return bcrypt.hashpw(password.encode()[:72], bcrypt.gensalt()).decode()
 
 
-_DUMMY = hash_password("not a real password")
+def matches(password: str, hashed: str) -> bool:
+    return bcrypt.checkpw(password.encode()[:72], hashed.encode())
 
 
-def password_problem(p: str) -> str | None:
-    if len(p) < 10 or not any(c.isdigit() for c in p) or all(c.isalnum() for c in p):
-        return "Use at least 10 characters, including a number and a symbol."
-    if len(p.encode()) > 72:
-        return "Use at most 72 characters."
-    return None
+def the_account(s) -> User:
+    return s.scalar(select(User).where(User.username == ADMIN_USERNAME))
 
 
-def login(s, username: str, password: str) -> tuple[User, str]:
-    username = username.strip().lower()
-    recent = [t for t in _failures.get(username, []) if time.time() - t < 300]
-    if len(recent) >= 5:
-        raise HTTPException(429, "Too many wrong passwords. Wait five minutes and try again.")
-    user = s.scalar(select(User).where(User.username == username))
-    # Check against a dummy hash for unknown users, so both cases take equally long.
-    ok = bcrypt.checkpw(password.encode()[:72], (user.password_hash if user else _DUMMY).encode())
-    if not (user and ok):
-        _failures[username] = recent + [time.time()]
-        raise HTTPException(401, "Wrong username or password.")
-    _failures.pop(username, None)
+def ensure_account(reset=False):
+    """Creates the account with the starting password, unless it already has one."""
+    with Session() as s:
+        user = the_account(s)
+        if user and user.password_hash and not reset:
+            return
+        if not user:
+            user = User(username=ADMIN_USERNAME, name=ADMIN_USERNAME.capitalize())
+            s.add(user)
+        user.password_hash = hash_password(ADMIN_PASSWORD)
+        if reset:
+            audit(s, user.username, "password reset")
+        s.commit()
+
+
+def _version(user: User) -> str:
+    """Goes into the token, so changing the password signs out every other browser."""
+    return hashlib.sha256(user.password_hash.encode()).hexdigest()[:16]
+
+
+def token_for(user: User) -> str:
     expires = datetime.now(timezone.utc) + timedelta(hours=TOKEN_HOURS)
-    return user, jwt.encode({"sub": str(user.id), "exp": expires}, JWT_SECRET, algorithm="HS256")
+    return jwt.encode({"sub": str(user.id), "exp": expires, "pw": _version(user)}, JWT_SECRET, algorithm="HS256")
+
+
+def _count_failure(status: int, text: str):
+    _failures.append(time.time())
+    raise HTTPException(status, text)
+
+
+def _not_too_many():
+    _failures[:] = [t for t in _failures if time.time() - t < 300]
+    if len(_failures) >= 5:
+        raise HTTPException(429, "Too many wrong passwords. Wait five minutes and try again.")
+
+
+def login(s, username: str, password: str) -> User:
+    _not_too_many()
+    user = the_account(s)
+    ok = matches(password, user.password_hash)       # checked for a wrong name too, so both take equally long
+    if not ok or username.strip().lower() != user.username:
+        _count_failure(401, "Wrong username or password.")
+    _failures.clear()
+    return user
+
+
+def change_password(s, user: User, current: str, new: str):
+    _not_too_many()
+    if not matches(current, user.password_hash):
+        _count_failure(422, "The current password is wrong.")
+    if len(new) < 8:
+        raise HTTPException(422, "Use at least 8 characters.")
+    if len(new.encode()) > 72:
+        raise HTTPException(422, "Use at most 72 characters.")
+    user.password_hash = hash_password(new)
+    audit(s, user.username, "password changed")
+    s.commit()
 
 
 def db():
@@ -52,22 +95,17 @@ def db():
 
 
 def current_user(request: Request, s=Depends(db)) -> User:
-    header = request.headers.get("Authorization", "")
-    token = header[7:] if header.startswith("Bearer ") else request.cookies.get(COOKIE)
     try:
-        user_id = int(jwt.decode(token or "", JWT_SECRET, algorithms=["HS256"])["sub"])
+        token = jwt.decode(request.cookies.get(COOKIE, ""), JWT_SECRET, algorithms=["HS256"])
     except jwt.PyJWTError:
         raise HTTPException(401, "Please sign in.")
-    user = s.get(User, user_id)          # looked up each time, so a removed user loses access at once
-    if not user:
+    user = the_account(s)
+    if token["sub"] != str(user.id) or token.get("pw") != _version(user):
         raise HTTPException(401, "Please sign in.")
     return user
 
 
-def need(what: str):
-    """Use as Depends(need("review")): rejects users whose level lacks that permission."""
-    def check(user: User = Depends(current_user)) -> User:
-        if not can(user, what):
-            raise HTTPException(403, "Your role doesn't allow this.")
-        return user
-    return check
+if __name__ == "__main__":
+    init_db()
+    ensure_account(reset=True)
+    print(f"  Done. Sign in as {ADMIN_USERNAME} with the starting password: the one in .env, or \"test\" if there is none.")

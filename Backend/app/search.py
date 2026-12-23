@@ -13,7 +13,7 @@ from rank_bm25 import BM25Okapi
 from sqlalchemy import select
 
 from .config import DATA, EMBED_MODEL, MODELS, RERANK_MODEL
-from .db import Chunk, Document
+from .db import Chunk, Document, Session
 
 COLLECTION = "chunks"
 _lock = threading.RLock()        # the built-in Qdrant and the models are used by one thread at a time
@@ -47,6 +47,10 @@ def _qdrant() -> QdrantClient:
 def warm_up():
     with _lock:
         _qdrant(), _embedder(), _reranker()
+    if not _qdrant().count(COLLECTION).count:            # a restored backup has no index: fill it from the database
+        with Session() as s:
+            for doc in s.scalars(select(Document)):
+                _add(doc)
 
 
 def close():
@@ -83,6 +87,10 @@ def index(s, doc: Document, passages: list[tuple[int, str]]):
     remove(doc.id)
     doc.chunks = [Chunk(page=p, text=t) for p, t in passages]
     s.flush()                                        # gives each chunk its id
+    _add(doc)
+
+
+def _add(doc: Document):
     # The document's name goes into the vector, so "payment terms with Nimbus" finds the right file.
     vectors = embed([f"{doc.name}\n{c.text}" for c in doc.chunks])
     points = [models.PointStruct(id=c.id, vector=v.tolist(), payload={"doc_id": doc.id})

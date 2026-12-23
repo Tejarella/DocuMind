@@ -1,65 +1,101 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { useState, type ReactNode } from "react";
+import { Link, useNavigate } from "react-router";
 import { q } from "../api";
-import { day, reasonFor } from "../format";
-import { Empty, Icon, Page, Paper, Problem, Skeleton, StatusTag, useMe } from "../ui";
-import { useUpload } from "../uploads";
+import { useAsk } from "../ask/state";
+import { count, day, describe, join, plural, rupees, waiting } from "../format";
+import type { Doc, Me } from "../types";
+import { Empty, Icon, Page, Paper, Problem, Skeleton, StatusTag } from "../ui";
+import { DropZone, useUploads } from "../uploads";
+import { barQuestion } from "../widgets";
+import { CountUp } from "../widgets/Figure";
+import { SpendChart } from "../widgets/SpendChart";
 
-export function Home() {
-  const { me, can } = useMe();
-  const upload = useUpload();
-  const { data: o, error, refetch } = useQuery(q.overview);
-  const health = useQuery(q.health);
+export function Home({ me }: { me: Me }) {
+  const go = useNavigate(), { ask } = useAsk(), { start } = useUploads();
+  const overview = useQuery(q.overview), docs = useQuery(q.docs), flags = useQuery(q.flags), health = useQuery(q.health);
   const hour = new Date().getHours();
-  const reader = can("read");
-  const n = o?.attention.length ?? 0;
-  const note = !reader ? "You manage people and settings, not documents." : !o ? "\u00a0" : n ? `${n === 8 ? "At least 8 documents need" : n === 1 ? "1 document needs" : `${n} documents need`} a look.` : "Nothing needs you right now.";
+  const askNow = (question: string) => { ask(question, null); void go("/ask"); };
+  const o = overview.data, error = overview.error ?? docs.error;
+
+  const all = docs.data ?? [];
+  const look = all.filter((d) => d.status === "in_review" || d.status === "failed" || d.flags.length > 0 || d.on_hold || (d.risks.high > 0 && !d.superseded));
+  const month = (n: number) => new Date(new Date().getFullYear(), new Date().getMonth() + n, 1).toLocaleDateString("en-IN", { month: "long" });
+  const w = waiting(all, flags.data);
+  const parts = [w.check && plural(w.check, "invoice to check", "invoices to check"), w.alerts && plural(w.alerts, "alert")].filter((x) => !!x) as string[];
+  const risky = w.risky ? `${plural(w.risky, "contract has", "contracts have")} high risks` : "";
+  const greeting = `Good ${hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}, ${me.name.split(" ")[0]}`;
+
+  if (docs.data && !all.length) {
+    return (
+      <Page title={greeting} note="Add your first document to see what DocuMind can do.">
+        <DropZone onFiles={(files) => start(files)} />
+        <ol className="first-steps">
+          <li><b>Add a document</b><span className="muted">An invoice, a contract or a policy. The samples folder of DocuMind has some to try.</span></li>
+          <li><b>Watch it being read</b><span className="muted">Fields, amounts and risky clauses are found and checked on this computer.</span></li>
+          <li><b>Ask about it</b><span className="muted">Every answer shows the page it came from.</span></li>
+        </ol>
+      </Page>
+    );
+  }
   return (
-    <Page title={`Good ${hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}, ${me.name.split(" ")[0]}`} note={note}>
-      {health.data && !health.data.model_ready && <div className="notice warn">The language model isn't running, so new invoices and questions will fail. Restart DocuMind to start it.</div>}
-      {can("upload") && (
-        <button className="drop-strip" onClick={() => upload()}>
-          <Icon name="upload" /><span><b>Drop documents anywhere</b><span className="muted">PDFs, photos, scans or Word files. Keep working while they are read.</span></span><span className="btn primary">Choose files</span>
-        </button>
-      )}
-      {error && <Problem error={error} retry={() => void refetch()} />}
-      {!o && !error && <Skeleton />}
-      {o && reader && (
-        <div className="split">
-          <section>
-            <div className="section-head"><h2>Needs attention</h2><Link to="/review">See all</Link></div>
-            <div className="card">
-              {o.attention.map((d) => <Link key={d.id} className="item" to={`/documents/${d.id}`}><Paper kind={d.kind} /><div><b>{d.name}</b><p className="muted">{reasonFor(d)}</p></div><StatusTag doc={d} /></Link>)}
-              {!n && <Empty title="You're all caught up">Doubtful fields, odd invoices and risky clauses appear here.</Empty>}
-            </div>
-          </section>
-          <aside>
-            <div className="section-head"><h2>Recently added</h2><Link to="/documents">All documents</Link></div>
-            {o.recent.map((d) => <Link key={d.id} className="mini" to={`/documents/${d.id}`}><Paper kind={d.kind} /><div><span className="clip">{d.name}</span><p className="muted small">{day(d.created_at)}</p></div></Link>)}
-            {!o.recent.length && <p className="muted">No documents yet.</p>}
-            <dl className="facts">
-              <div><dt>Documents you can open</dt><dd>{o.documents}</dd></div>
-              <div><dt>Added this week</dt><dd>{o.this_week}</dd></div>
-              {o.confidence != null && <div><dt>Average lowest confidence</dt><dd>{o.confidence.toFixed(2)}</dd></div>}
-              {o.answer_seconds != null && <div><dt>Average answer time</dt><dd>{o.answer_seconds} s</dd></div>}
-              <div><dt>Blocked questions, 7 days</dt><dd>{o.blocked}</dd></div>
-            </dl>
-          </aside>
+    <Page title={greeting} note={!docs.data ? "\u00a0" : parts.length ? `Waiting for you: ${join(parts)}.` : "Nothing is waiting for you."}>
+      {health.data && !health.data.model_ready && <div className="notice warn">The language model isn't running, so new invoices and questions about text will fail. Restart the backend window to start it.</div>}
+      {error && <Problem error={error} retry={() => { void overview.refetch(); void docs.refetch(); }} />}
+      <AskBar onAsk={askNow} />
+      {o ? (
+        <div className="figures">
+          <Stat label={`Invoices dated ${month(0)}`} value={<CountUp value={o.spent_this_month} write={rupees} />} note={`${rupees(o.spent_last_month)} in ${month(-1)}`} />
+          <Stat label="Waiting for you" value={count(w.total)} note={parts.join(", ") || risky || "All done"} to="/review" />
+          <Stat label="Documents" value={count(o.documents)} note={o.this_week ? `${o.this_week} added in the last 7 days` : "None added in the last 7 days"} to="/documents" />
+          <Stat label="Questions, last 7 days" value={count(o.questions)} note={o.answer_seconds != null ? `Answered in ${o.answer_seconds} s on average` : "None yet"} to="/history" />
+        </div>
+      ) : !error && <div className="figures wait" role="status" aria-label="Loading"><i /><i /><i /><i /></div>}
+      {o && o.kinds.invoice > 0 && (
+        <div className="home-charts">
+          <SpendChart by="month" fixed onPick={(label, by) => askNow(barQuestion(label, by))} />
+          <SpendChart by="vendor" fixed onPick={(label, by) => askNow(barQuestion(label, by))} />
         </div>
       )}
-      {o && !reader && (
-        <div className="split">
-          <div className="card">
-            {[["people", "People", "Add or remove accounts"], ["departments", "Departments and roles", "Who belongs where, and what they may do"], ["ai", "Reading and AI", "When invoices go to a person"], ["audit", "Audit log", "The latest changes"]].map(([to, t, p]) => <Link key={to} className="item" to={`/settings/${to}`}><div><b>{t}</b><p className="muted">{p}</p></div></Link>)}
-          </div>
-          <dl className="facts">
-            <div><dt>Language model</dt><dd>{health.data ? health.data.model_ready ? "Running" : "Not running" : "…"}</dd></div>
-            <div><dt>Files waiting to be read</dt><dd>{health.data?.waiting ?? "…"}</dd></div>
-            {o.answer_seconds != null && <div><dt>Average answer time</dt><dd>{o.answer_seconds} s</dd></div>}
-            <div><dt>Blocked questions, 7 days</dt><dd>{o.blocked}</dd></div>
-          </dl>
-        </div>
-      )}
+      <div className="home-lists">
+        <DocList title="Needs a look" to="/review" link="Review all" docs={look.slice(0, 5)} loading={!docs.data} empty={<Empty icon="ok" title="You're all caught up">Doubtful fields, unusual invoices and risky contracts appear here.</Empty>} />
+        <DocList title="Recently added" to="/documents" link="All documents" docs={all.slice(0, 5)} loading={!docs.data} dated empty={<Empty title="No documents yet" />} />
+      </div>
     </Page>
+  );
+}
+
+function AskBar({ onAsk }: { onAsk: (question: string) => void }) {
+  const [text, setText] = useState("");
+  return (
+    <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); if (text.trim().length > 1) onAsk(text.trim()); }}>
+      <Icon name="ask" />
+      <input value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Ask about your documents, for example: what did we spend last month?" aria-label="Question" autoComplete="off" />
+      <button className="send" aria-label="Ask" disabled={text.trim().length < 2}><Icon name="send" /></button>
+    </form>
+  );
+}
+
+function Stat({ label, value, note, to }: { label: string; value: ReactNode; note: string; to?: string }) {
+  const inside = <><span className="muted small">{label}</span><b>{value}</b><span className="muted small">{note}</span></>;
+  return to ? <Link className="stat" to={to}>{inside}</Link> : <div className="stat">{inside}</div>;
+}
+
+function DocList({ title, to, link, docs, loading, dated, empty }: { title: string; to: string; link: string; docs: Doc[]; loading: boolean; dated?: boolean; empty: ReactNode }) {
+  return (
+    <section>
+      <div className="section-head"><h2>{title}</h2><Link to={to}>{link}</Link></div>
+      {loading ? <Skeleton rows={3} /> : (
+        <div className="card">
+          {docs.map((d) => (
+            <Link key={d.id} className="item" to={`/documents/${d.id}${!dated && d.status === "in_review" ? "?review" : ""}`}>
+              <Paper kind={d.kind} /><div><b className="clip">{d.name}</b><p className="muted small">{describe(d)}</p></div>
+              {dated ? <span className="muted small nowrap">{day(d.created_at)}</span> : <StatusTag doc={d} />}
+            </Link>
+          ))}
+          {!docs.length && empty}
+        </div>
+      )}
+    </section>
   );
 }

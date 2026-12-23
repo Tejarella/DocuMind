@@ -5,6 +5,7 @@ from rapidfuzz import fuzz
 from sqlalchemy import select
 
 from .db import Document, Flag, Invoice
+from .wording import day, rupees
 
 
 def _items_text(inv):
@@ -26,9 +27,9 @@ def find_flags(s, inv: Invoice) -> list[Flag]:
         near = not (inv.invoice_date and o.invoice_date) or abs((inv.invoice_date - o.invoice_date).days) <= 90
         same_goods = o.total == inv.total and near and fuzz.token_set_ratio(_items_text(o), _items_text(inv)) >= 90
         if same_no or same_goods:
-            flag("Possible duplicate", "bad",
-                 f"{inv.invoice_no} looks like {o.invoice_no}: "
-                 + ("same invoice number." if same_no else f"same items and same total of ₹{inv.total:,.2f}."))
+            dated = f", dated {day(o.invoice_date)}" if o.invoice_date else ""
+            flag("Possible duplicate", "bad", f"There is another invoice with the number {o.invoice_no}{dated}." if same_no
+                 else f"{inv.invoice_no or 'This invoice'} has the same items and the same total of {rupees(inv.total)} as {o.invoice_no or 'an earlier one'}{dated}.")
             break
 
     accounts = [o for o in earlier if o.account_hash]

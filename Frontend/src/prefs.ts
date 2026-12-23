@@ -2,10 +2,10 @@ import { useSyncExternalStore } from "react";
 
 /** Display choices, kept in this browser. */
 export type Theme = "light" | "dark" | "system";
-export interface Prefs { theme: Theme; reduceMotion: boolean; docView: "grid" | "list" }
+export interface Prefs { theme: Theme; reduceMotion: boolean; docView: "grid" | "list"; showChats: boolean }
 
-const KEY = "documind.prefs", DEFAULTS: Prefs = { theme: "light", reduceMotion: false, docView: "grid" };
-const dark = matchMedia("(prefers-color-scheme: dark)");
+const KEY = "documind.prefs", DEFAULTS: Prefs = { theme: "light", reduceMotion: false, docView: "grid", showChats: true };
+const dark = matchMedia("(prefers-color-scheme: dark)"), calm = matchMedia("(prefers-reduced-motion: reduce)");
 const listeners = new Set<() => void>();
 let prefs: Prefs = load();
 
@@ -25,5 +25,17 @@ export function setPrefs(change: Partial<Prefs>) {
 }
 dark.addEventListener("change", applyPrefs);
 
-export const usePrefs = () =>
-  useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f); }; }, () => prefs);
+const listen = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+export const usePrefs = () => useSyncExternalStore(listen, () => prefs);
+
+/** True when things shouldn't move: chosen in the settings here, or on the computer. */
+export const isStill = () => prefs.reduceMotion || calm.matches;
+
+/** Follows a screen size, such as "(min-width: 1180px)". */
+export function useMedia(query: string) {
+  return useSyncExternalStore((f) => {
+    const m = matchMedia(query);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, () => matchMedia(query).matches);
+}

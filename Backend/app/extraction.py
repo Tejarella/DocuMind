@@ -11,6 +11,7 @@ from rapidfuzz import fuzz
 
 from . import llm
 from .reading import PageText
+from .wording import rupees
 
 NUM, TEXT = {"type": ["number", "null"]}, {"type": ["string", "null"]}
 SCHEMA = {
@@ -35,6 +36,7 @@ PROMPT = """You copy fields from an Indian invoice into JSON.
 - Copy text exactly as printed, even if it looks misspelt. Use null for anything missing."""
 
 FIELDS = ["vendor", "gstin", "invoice_no", "invoice_date", "total"]
+NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 GSTIN = re.compile(r"[0-3]\d[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]")
 GST_RATES = [0, 3, 5, 12, 18, 28, 40]
 DATE_FORMATS = ["%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y", "%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%d-%b-%Y",
@@ -47,15 +49,30 @@ def extract(text: str) -> dict:
         data[k] = (data[k] or "").strip() or None
     if data["gstin"]:
         data["gstin"] = data["gstin"].replace(" ", "").upper()
-    return fill_gaps(data)
+    return fill_gaps(data, text)
 
 
-def fill_gaps(data: dict) -> dict:
+def printed_amount(item: dict, lines: list[str]) -> float | None:
+    """The last number on the item's own line, which is where its amount stands."""
+    name = item["description"].lower()
+    numbers = next((NUMBER.findall(x) for x in lines if name and name in x.lower()), [])
+    return float(numbers[-1].replace(",", "")) if numbers else item["amount"]
+
+
+def fill_gaps(data: dict, text: str = "") -> dict:
     """Work out what arithmetic can prove, instead of asking a person about it."""
-    amounts = [i["amount"] for i in data["items"]]
+    # The model sometimes runs two numbers into one. An amount that stands nowhere on the page can't be right,
+    # and if the amounts don't add up, the printed ones are right as long as they do.
+    printed, on_page = [printed_amount(i, text.splitlines()) for i in data["items"]], {float(x.replace(",", "")) for x in NUMBER.findall(text)}
+    amounts = [p if on_page and i["amount"] is not None and i["amount"] not in on_page else i["amount"] for i, p in zip(data["items"], printed)]
+    adds_up = lambda rows: data["subtotal"] is not None and None not in rows and abs(sum(rows) - data["subtotal"]) <= 1
+    if not adds_up(amounts) and adds_up(printed):
+        amounts = printed
+    for i, amount in zip(data["items"], amounts):
+        i["amount"] = amount
     if data["subtotal"] is None and amounts and None not in amounts:
         data["subtotal"] = round(sum(amounts), 2)          # still tested below: subtotal + tax must equal the total
-    if data["subtotal"] is not None and None not in amounts and abs(sum(amounts) - data["subtotal"]) <= 1:
+    if adds_up(amounts):
         for i in data["items"]:                            # the amounts add up, so a rate that disagrees was misread
             if i["qty"] and (i["rate"] is None or abs(i["qty"] * i["rate"] - i["amount"]) > 1):
                 i["rate"] = round(i["amount"] / i["qty"], 2)
@@ -95,14 +112,14 @@ def run_checks(inv: dict) -> list[dict]:
 
     if items and sub is not None:
         s = sum(i["amount"] or 0 for i in items)
-        add("Items add up to the subtotal", abs(s - sub) <= 1, ["total"], f"items add up to {s:,.2f}")
+        add("Items add up to the subtotal", abs(s - sub) <= 1, ["total"], f"the items add up to {rupees(s)}, but the subtotal is {rupees(sub)}")
     if None not in (sub, tax, total):
-        add("Subtotal + tax = total", abs(sub + tax - total) <= 1, ["total"], f"expected {sub + tax:,.2f}")
+        add("Subtotal + tax = total", abs(sub + tax - total) <= 1, ["total"], f"subtotal and tax come to {rupees(sub + tax)}, but the total is {rupees(total)}")
     else:
         add("Subtotal, tax and total are all present", False, ["total"], "one is missing")
     if sub and tax is not None:
         rate = tax / sub * 100
-        add("Tax is a real GST rate", any(abs(rate - r) < 0.3 for r in GST_RATES), ["total"], f"works out to {rate:.1f}%")
+        add("Tax is a real GST rate", any(abs(rate - r) < 0.3 for r in GST_RATES), ["total"], f"the tax works out to {rate:.1f}%")
     add("GSTIN is valid", gstin_ok(inv["gstin"]), ["gstin"], "wrong pattern or check digit")
     add("Date is real and not in the future", when and when <= date.today(), ["invoice_date"],
         "can't be read as a date" if not when else "is in the future")
@@ -117,7 +134,7 @@ def locate(value: str | None, pages: list[PageText], numeric=False):
     for n, page in enumerate(pages, 1):
         for p in page.pieces:
             if numeric:
-                found = {float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", p.text)}
+                found = {float(x.replace(",", "")) for x in NUMBER.findall(p.text)}
                 match = 1.0 if float(value) in found else 0.0
             else:
                 match = fuzz.partial_ratio(value.lower(), p.text.lower()) / 100 if len(p.text) >= len(value) * 0.8 else 0
