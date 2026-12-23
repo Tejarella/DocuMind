@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from . import extraction, llm, pipeline, search, storage
+from . import extraction, history, llm, pipeline, search, storage
 from . import ask as asking
 from .access import LEVELS, can, can_see, visible_docs
 from .auth import COOKIE, current_user, db, hash_password, login, need, password_problem
@@ -27,6 +27,7 @@ async def lifespan(_):
     logging.basicConfig(level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     init_db()
+    history.catch_up()
     seed_departments()
     pipeline.start()
     threading.Thread(target=search.warm_up, daemon=True).start()     # load search models in the background
@@ -174,6 +175,7 @@ def set_superseded(doc_id: int, body: SupersededIn, user: User = Depends(need("r
     d = get_doc(s, user, doc_id)
     d.superseded = body.superseded
     audit(s, user.username, "superseded" if body.superseded else "current", d.name)
+    history.save_document(d.id)
     s.commit()
     return doc_out(d)
 
@@ -187,6 +189,7 @@ def delete_document(doc_id: int, user: User = Depends(need("resolve")), s=Depend
     search.remove(d.id)
     s.delete(d)
     s.commit()
+    history.delete_document(doc_id)
     storage.delete_document(doc_id)
     return {"ok": True}
 
@@ -231,6 +234,7 @@ def approve(doc_id: int, body: ReviewIn, user: User = Depends(need("review")), s
     pipeline.check_anomalies(s, d)
     pipeline.index_document(s, d)
     audit(s, user.username, "approve", f"{d.name}, {fixed} corrections")
+    history.save_document(d.id)
     s.commit()
     return {"fixed": fixed}
 
@@ -254,22 +258,28 @@ def resolve_flag(flag_id: int, body: FlagIn, user: User = Depends(need("resolve"
         raise HTTPException(404, "Not found.")
     f.status = body.status
     audit(s, user.username, f"flag {body.status}", f"{f.kind}: {f.document.name}")
+    history.save_document(f.document_id)
     s.commit()
     return {"ok": True}
 
 
 # ---------- questions ----------
 class AskIn(BaseModel):
+    new_session: bool = False            # true: start a new session instead of continuing the current one
     question: str = Field(min_length=2, max_length=500)
 
 
 @app.post("/api/ask")
 def ask(body: AskIn, user: User = Depends(need("read")), s=Depends(db)):
-    result = asking.answer(s, user, body.question)
+    try:
+        result = asking.answer(s, user, body.question)
+    except llm.LLMUnavailable as e:
+        history.record_question(user, body.question, {"kind": "error", "text": str(e)}, body.new_session)
+        raise
     if result["kind"] == "blocked":
         audit(s, user.username, "blocked question", f"trace {result['trace_id']}")
         s.commit()
-    return result
+    return {**result, "session_id": history.record_question(user, body.question, result, body.new_session)}
 
 
 class RateIn(BaseModel):

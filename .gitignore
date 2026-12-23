@@ -2,6 +2,7 @@
 Backend/data/
 ollama/
 ollama-models/
+run history/
 samples/
 __pycache__/
 .pytest_cache/

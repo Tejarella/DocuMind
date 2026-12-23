@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from . import anomalies, contracts, extraction, llm, pii, reading, search, storage
+from . import anomalies, contracts, extraction, history, llm, pii, reading, search, storage
 from .classify import classify
 from .config import DEFAULT_REVIEW_THRESHOLD, INBOX, JWT_SECRET, MAX_UPLOAD_MB
 from .db import Clause, Department, Document, Invoice, Page, Session, audit, get_setting
@@ -195,6 +195,7 @@ def work_on(doc_id: int):
                     break
                 time.sleep(2 * attempt)
         trace.save()
+    history.save_document(doc_id)
 
 
 def _worker():

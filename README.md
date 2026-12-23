@@ -33,6 +33,15 @@ When Chrome or other big programs fill the memory it becomes several times slowe
 evaluate.bat                                         rem scores the real models; close the app first
 ```
 
+## Run history
+
+Results are also saved as readable JSON files in the `run history` folder. The database (SQLite) stays the original.
+
+- `documents`: one file per upload, written when processing ends and updated after a review. Deleting a document deletes its file.
+- `rag sessions`: one file per question session, named by its UUID. A new session starts after 30 minutes without a question.
+
+Personal data is masked in these files, but they aren't encrypted and anyone who can open the folder can read them.
+
 ## What is simpler than the original design
 
 | Design | Here | Why, and when to change |

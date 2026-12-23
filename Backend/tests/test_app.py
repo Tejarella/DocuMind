@@ -122,6 +122,59 @@ def test_damaged_file_fails_with_a_clear_message(app):
     assert app.post("/api/documents", headers=priya, files={"file": ("x.pdf", b"MZ program")}).status_code == 422
 
 
+def test_run_history(app):
+    import json
+    import uuid
+    from datetime import timedelta
+    from app import history
+    from app.db import RagSession
+    priya, arjun = signed_in(app, "priya"), signed_in(app, "arjun")
+    read = lambda path: json.loads(path.read_text(encoding="utf-8"))
+
+    pdf = make_samples.make_pdf(["<p>Parking Policy</p><p>This policy applies to all employees. Employees are entitled to one parking space.</p><p>Phone: 98201 44556</p>"])
+    d = upload(app, priya, "Parking: policy?.pdf", pdf)
+    for _ in range(20):                                       # written just after the status changes
+        files = list(history.DOCUMENTS.glob(f"{d['id']}_*.json"))
+        if files:
+            break
+        time.sleep(0.25)
+    saved = read(files[0])
+    assert (saved["kind"], saved["status"], saved["uploaded_by"]) == ("policy", "ready", "priya")
+    assert "parking space" in saved["pages"][0]["text"] and "44556" not in files[0].read_text(encoding="utf-8")
+
+    ask = lambda who, q, **more: app.post("/api/ask", headers=who, json={"question": q, **more}).json()["session_id"]
+    first = ask(priya, "How many parking spaces do I get? Call 98201 44556", new_session=True)
+    assert str(uuid.UUID(first)) == first
+    assert ask(priya, "Who can park?") == first               # same sitting, same session
+    assert ask(arjun, "Who can park?") != first               # never shared between people
+    fresh = ask(priya, "Who can park?", new_session=True)
+    assert fresh != first and ask(priya, "And at night?") == fresh
+    session = read(history.SESSIONS / f"{first}.json")
+    assert session["user"] == "priya" and [q["number"] for q in session["questions"]] == [1, 2]
+    assert "<PHONE>" in session["questions"][0]["question"] and session["questions"][0]["result"]["kind"]
+    with Session() as s:                                      # after a long break, the next question starts a new one
+        for x in s.query(RagSession).filter_by(username="priya"):
+            x.last_at -= timedelta(hours=1)
+        s.commit()
+    assert ask(priya, "Who can park?") not in (first, fresh)
+
+    def down(*_, **__):
+        raise llm.LLMUnavailable("The language model is off.")
+    llm.chat = down
+    try:
+        r = app.post("/api/ask", headers=priya, json={"question": "Is parking free for employees?", "new_session": True})
+    finally:
+        llm.chat = fake_chat
+    assert r.status_code == 503
+    assert any(read(f)["questions"][0]["result"]["kind"] == "error" for f in history.SESSIONS.glob("*.json"))
+
+    files[0].unlink()
+    history.catch_up()                                        # a missing file is written again at startup
+    assert files[0].exists()
+    assert app.delete(f"/api/documents/{d['id']}", headers=priya).status_code == 200
+    assert not files[0].exists()
+
+
 def test_removed_user_loses_access_at_once(app):
     rahul = signed_in(app, "rahul")
     with Session() as s:

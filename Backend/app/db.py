@@ -157,6 +157,26 @@ class TraceRow(Base):
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
 
 
+class RagSession(Base):
+    """Questions one person asked in one sitting. See history.py."""
+    __tablename__ = "rag_sessions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)    # a UUID, also the name of its JSON file
+    user_id: Mapped[int] = mapped_column(index=True)
+    username: Mapped[str]                            # kept, so the history still reads well if the account is removed
+    started_at: Mapped[datetime]
+    last_at: Mapped[datetime]
+    turns: Mapped[list["RagTurn"]] = relationship(cascade="all, delete-orphan", order_by="RagTurn.id")
+
+
+class RagTurn(Base):
+    __tablename__ = "rag_turns"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("rag_sessions.id"), index=True)
+    question: Mapped[str] = mapped_column(Text)      # personal data already masked
+    result: Mapped[dict] = mapped_column(JSON)       # the answer with its sources, as sent to the browser
+    created_at: Mapped[datetime]
+
+
 class Audit(Base):
     __tablename__ = "audit"
     id: Mapped[int] = mapped_column(primary_key=True)

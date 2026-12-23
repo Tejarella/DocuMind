@@ -16,7 +16,9 @@ DATA = Path(os.getenv("DOCUMIND_DATA", BACKEND / "data"))   # database, files, v
 MODELS = BACKEND / "data" / "models"                        # downloaded search models
 FILES = DATA / "files"                                      # encrypted originals + page images
 INBOX = DATA / "inbox"                                      # drop files here to auto-upload
-for folder in (DATA, MODELS, FILES, INBOX):
+# Readable JSON copies of results. A separate data folder (used by the tests) keeps its own.
+HISTORY = (DATA if "DOCUMIND_DATA" in os.environ else PROJECT) / "run history"
+for folder in (DATA, MODELS, FILES, INBOX, HISTORY):
     folder.mkdir(parents=True, exist_ok=True)
 
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{(DATA / 'documind.db').as_posix()}")
@@ -32,6 +34,7 @@ RERANK_MODEL = os.getenv("RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2")
 MAX_UPLOAD_MB = 25
 MAX_PAGES = 100
 TOKEN_HOURS = 8
+SESSION_BREAK_MINUTES = 30      # after this long without a question, the next one starts a new session
 DEFAULT_REVIEW_THRESHOLD = 0.80
 
 
