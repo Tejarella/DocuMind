@@ -90,12 +90,32 @@ def test_invoices_duplicates_bank_change_and_totals(app):
     assert again["seen_before"] and again["id"] == first["id"]
     assert upload(app, priya, "b.pdf", pdf_for("KL/26/0457"))["flags"] == ["Possible duplicate"]
     upload(app, priya, "c.pdf", pdf_for("PI-88102"))
-    assert upload(app, priya, "d.pdf", pdf_for("PI-88213"))["flags"] == ["Bank details changed"]
+    bank = upload(app, priya, "d.pdf", pdf_for("PI-88213"))
+    assert bank["flags"] == ["Bank details changed"] == [x["note"] for x in bank["steps"] if x["title"] == main.COMPARED]
     q = {"question": "Total spend per vendor?"}
     assert len(app.post("/api/ask", headers=priya, json=q).json()["table"]["rows"]) == 2
     assert app.post("/api/ask", headers=arjun, json=q).json()["kind"] == "not_found"
     assert app.get(f"/api/documents/{first['id']}/pages/1", headers=rahul).status_code == 403       # member: masked text only
     assert app.get(f"/api/documents/{first['id']}/pages/1", headers=priya).status_code == 200
+
+
+def test_alerts_are_for_team_leads_and_above(app):
+    priya, rahul = signed_in(app, "priya"), signed_in(app, "rahul")
+    get = lambda who, path: app.get(f"/api{path}", headers=who).json()
+    # A member uploads the same invoice again, in a file that isn't byte for byte the same.
+    d = upload(app, rahul, "again.pdf", pdf_for("PI-88213") + b"\n% again")
+    assert get(priya, f"/documents/{d['id']}")["flags"] == ["Possible duplicate"]
+    mine = next(t for t in get(rahul, "/traces") if t["title"].endswith("again.pdf"))
+    assert main.COMPARED in {x["name"] for x in mine["spans"]}
+    assert d["flags"] == [] and "duplicate" not in str([d, mine, get(rahul, "/documents"), get(rahul, "/overview")])
+    assert d["id"] in {x["id"] for x in get(priya, "/overview")["attention"]}
+    assert d["id"] not in {x["id"] for x in get(rahul, "/overview")["attention"]}
+
+    flag = next(f for f in get(priya, "/flags") if f["doc_id"] == d["id"])
+    hold = lambda who: app.post(f"/api/flags/{flag['id']}", headers=who, json={"status": "held"}).status_code
+    assert (hold(rahul), hold(priya)) == (403, 200)
+    assert [get(who, f"/documents/{d['id']}")["on_hold"] for who in (priya, rahul)] == [True, False]
+    assert app.delete(f"/api/documents/{d['id']}", headers=priya).status_code == 200
 
 
 def test_review_saves_corrections(app):
@@ -141,6 +161,9 @@ def test_run_history(app):
     saved = read(files[0])
     assert (saved["kind"], saved["status"], saved["uploaded_by"]) == ("policy", "ready", "priya")
     assert "parking space" in saved["pages"][0]["text"] and "44556" not in files[0].read_text(encoding="utf-8")
+    for value in (True, False):                               # the file follows later changes
+        app.post(f"/api/documents/{d['id']}/superseded", headers=priya, json={"superseded": value})
+        assert read(files[0])["superseded"] is value
 
     ask = lambda who, q, **more: app.post("/api/ask", headers=who, json={"question": q, **more}).json()["session_id"]
     first = ask(priya, "How many parking spaces do I get? Call 98201 44556", new_session=True)
@@ -202,3 +225,18 @@ def test_accounts_from_env_file(app, tmp_path):
     assert sign_in("arjun").status_code == 401                # renamed, not copied
     assert "rahul    skipped" in report                       # removed earlier, and not brought back
     assert read_env(tmp_path / "missing") == {}
+
+
+def test_web_page_addresses(app, tmp_path, monkeypatch):
+    (tmp_path / "secret.txt").write_text("outside")
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("the app")
+    (dist / "assets" / "a-1.js").write_text("code")
+    monkeypatch.setattr(main, "FRONTEND", dist)
+    assert app.get("/").text == app.get("/documents/12").text == "the app"
+    assert app.get("/assets/a-1.js").text == "code"
+    assert app.get("/assets/gone.js").status_code == app.get("/api/nothing").status_code == 404
+    assert app.get("/..%2fsecret.txt").text == app.get("/%2e%2e/secret.txt").text == "the app"      # never leaves the folder
+    monkeypatch.setattr(main, "FRONTEND", tmp_path / "missing")
+    assert app.get("/").status_code == 503

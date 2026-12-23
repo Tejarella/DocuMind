@@ -7,31 +7,34 @@ New to all this? Read [LEARN.md](LEARN.md): it explains every part in plain word
 
 ## Run it (Windows)
 
-You need [Python 3.10+](https://www.python.org/downloads/) and [Ollama](https://ollama.com). Docker is not needed.
+You need [Python 3.10+](https://www.python.org/downloads/), [Node.js 22+](https://nodejs.org) and [Ollama](https://ollama.com). Docker is not needed.
 
-1. Double-click `setup.bat` **once**. It downloads about 3 GB, creates practice accounts and **prints their password: write it down**.
-2. Double-click `start.bat`. Your browser opens http://127.0.0.1:8000. Keep the black window open; Ctrl+C stops the app.
-   Lost the password? Double-click `reset_password.bat` and choose a new one.
+Open a terminal in this folder:
+
+1. `python manage.py setup`, **once**. It downloads about 3 GB, creates practice accounts and **prints their password: write it down**.
+2. `python manage.py start`. Your browser opens http://127.0.0.1:8000. Keep the terminal open; Ctrl+C stops the app.
+   Lost the password? `python manage.py reset-password` sets a new one.
 3. Sign in as `priya` and upload files from the `samples` folder.
 
 | Username | Who | Try this |
 |---|---|---|
 | `priya` | Finance manager | everything: upload, ask, review, hold a payment |
-| `rahul` | Finance member | upload and ask, but no original page images |
+| `rahul` | Finance member | upload and ask, but no original page images or invoice alerts |
 | `arjun` | HR manager | can't see Finance's documents, even through questions |
 | `meera` | System admin | manages people and settings, can't open documents |
+
+## Change the web page
+
+`Frontend/src` holds the React + TypeScript code. While DocuMind is running, `npm run dev` in `Frontend` shows your changes at once.
+`python manage.py start` rebuilds the page by itself when its code has changed.
+
+To run the two parts in separate terminals: `python manage.py start --no-browser` for the backend on port 8000, and
+`npm run preview` in `Frontend` for the page on http://127.0.0.1:4173.
 
 ## If it is slow
 
 The language model needs about 3 GB of free memory. On this laptop an invoice takes 30 to 60 seconds and an answer 5 to 40.
 When Chrome or other big programs fill the memory it becomes several times slower, so close them first.
-
-## Check it
-
-```
-.venv\Scripts\python -m pytest Backend/tests -q      rem tests, under a minute or so
-evaluate.bat                                         rem scores the real models; close the app first
-```
 
 ## Run history
 
@@ -42,16 +45,23 @@ Results are also saved as readable JSON files in the `run history` folder. The d
 
 Personal data is masked in these files, but they aren't encrypted and anyone who can open the folder can read them.
 
+## Check it
+
+```
+.venv\Scripts\python -m pytest Backend/tests -q      rem tests, under a minute or so
+python manage.py evaluate                            rem scores the real models; close the app first
+```
+
 ## What is simpler than the original design
 
 | Design | Here | Why, and when to change |
 |---|---|---|
-| Docker Compose | `.bat` files | Docker isn't installed. Add it when you deploy to a server. |
+| Docker Compose | `manage.py` | Docker isn't installed. Add it when you deploy to a server. |
 | PostgreSQL | SQLite file | Nothing to install. Set `DATABASE_URL` to move; existing data needs copying. |
 | Redis + Celery | one background thread | One laptop, one model: a second worker would only wait. |
 | Qdrant server | Qdrant inside the app | Same code. Pass a server address when you have many documents. |
 | llama3.1 8B | llama3.2 3B | Fits this laptop. Set `LLM_MODEL` on a machine with an 8 GB GPU. |
-| Phoenix | own `tracing.py` + Traces page | Shows the same idea with nothing extra running. |
+| Phoenix | own `tracing.py` + History page | Shows the same idea with nothing extra running. |
 | Fine-tuned clause model (CUAD) | written rules | Works with no training data. Good first machine-learning project later. |
 | Isolation Forest | compare with vendor's median | Needs far more invoices per vendor to be useful. |
 | LLM writes SQL | LLM fills a form, code writes the SQL | The 3B model made confident mistakes. Revisit with a bigger model. |

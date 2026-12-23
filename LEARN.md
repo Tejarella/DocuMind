@@ -30,7 +30,7 @@ question -> is it an attack? -> which documents may you see? -> find passages ->
 
 ## Step 1. Run it and play
 Follow the README. Upload `sharma_july.pdf`, then the two `kaveri` files, then both `Nimbus` contracts. Watch the steps appear.
-Ask the example questions, then open **Traces** to see what happened inside.
+Ask the example questions, then open **History** to see what happened inside.
 
 ## Step 2. How the web server works: `main.py`
 Every `@app.get(...)` or `@app.post(...)` connects a URL to a Python function. FastAPI checks the input and turns the
@@ -59,7 +59,7 @@ Regular expressions describe patterns, such as a PAN: 5 letters, 4 digits, 1 let
 This is the most important idea in the project: **let the AI read, and let plain code check.**
 The LLM must fill a fixed form (a JSON schema). Then rules test the sums and the GSTIN's check digit. Confidence comes from
 evidence: was the text clear, did the rules pass, is the value really on the page?
-**Try:** upload `deccan_photo.jpg`. Its GSTIN is deliberately wrong. See how it lands in Review.
+**Try:** upload `deccan_photo.jpg`. Its GSTIN is deliberately wrong. See how it lands in To review.
 
 ## Step 8. Contracts and odd invoices: `contracts.py`, `anomalies.py`
 Plain rules you can read and argue with.
@@ -71,7 +71,7 @@ Runs steps 5 to 8 in order on a background thread, so the web page never freezes
 ## Step 10. Search: `search.py`
 Keyword search finds exact codes such as `KL/26/0457`. Vector search finds meaning: "when do we pay" matches "within 45 days
 of receipt". We merge both lists, then a reranker reads the best 20 closely and keeps the top few.
-**Try:** open a question in Traces and look at the scores under *Rerank*.
+**Try:** open a question in History and look at the scores under *Rerank*.
 
 ## Step 11. Answering: `ask.py`, `spending.py`
 Follow `answer()` at the bottom from top to bottom. Three routes:
@@ -82,12 +82,14 @@ Follow `answer()` at the bottom from top to bottom. Three routes:
   "largest" invoice by invoice *number*. Small models need small jobs.
 - **compare**: matches clauses of two contracts, with no LLM at all.
 
-## Step 12. The web page: `Frontend/app.js`
-Each `PAGES.something` function draws one page. `esc()` stops text in a document from running as code.
+## Step 12. The web page: `Frontend/src`
+Built with React and TypeScript. Each file in `pages/` is one page, and `App.tsx` decides which address shows which page.
+`api.ts` lists every call to the backend. React shows document text as plain text, so it can never run as code.
+**Try:** run `npm run dev` in `Frontend` while DocuMind is running, change a colour at the top of `styles.css` and watch it update.
 
 ## Step 13. Is it any good? `Backend/tests`, `Backend/eval/run.py`
 **Tests** check that the code does what we meant. **Evaluation** checks how often the AI is right. You need both.
-**Try:** add a question to `QUESTIONS` in `eval/run.py`, run `evaluate.bat` and look at the Evaluation page.
+**Try:** add a question to `QUESTIONS` in `eval/run.py`, run `python manage.py evaluate` and look at Settings > Accuracy.
 
 ---
 
@@ -95,7 +97,7 @@ Each `PAGES.something` function draws one page. `esc()` stops text in a document
 
 1. More PII patterns and contract rules (steps 6 and 8).
 2. Add 20 real invoices of your own to the evaluation. This teaches you the most.
-3. Send traces to **Arize Phoenix** and compare it with our Traces page.
+3. Send traces to **Arize Phoenix** and compare it with our History page.
 4. Move to **PostgreSQL** and **Docker Compose**.
 5. Train a clause classifier on the public **CUAD** dataset and see if it beats the rules.
 6. Fine-tune extraction with **LoRA** on the corrections in the `feedback` table (needs a better GPU, or a free Colab one).

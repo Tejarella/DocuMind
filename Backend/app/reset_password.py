@@ -1,4 +1,4 @@
-"""Sets a new password for one account. Double-click reset_password.bat to use it."""
+"""Sets a new password for one account. Run it with: python manage.py reset-password"""
 from getpass import getpass
 
 from sqlalchemy import select
@@ -26,7 +26,7 @@ if __name__ == "__main__":
     with Session() as s:
         names = s.scalars(select(User.username)).all()
     if not names:
-        raise SystemExit("  No accounts yet. Run setup.bat first.")
+        raise SystemExit("  No accounts yet. Run this first: python manage.py setup")
     print("  Accounts:", ", ".join(names))
     username = input("  Username to change: ")
     print("  Use at least 10 characters, with a number and a symbol. Nothing appears while you type: that is normal.")

@@ -1,40 +1,14 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DocuMind</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<script src="/theme.js"></script>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 </head>
 <body>
-<form class="panel login" id="login" hidden>
-  <h1 style="margin-bottom:4px">DocuMind</h1>
-  <p class="muted" style="margin:0 0 20px">Sign in to your documents.</p>
-  <label>Username<input type="text" name="username" autocomplete="username" required></label>
-  <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
-  <p class="err" role="alert"></p>
-  <button class="btn pri">Sign in</button>
-</form>
-
-<div class="app" id="app" hidden>
-  <aside>
-    <div class="brand">
-      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="3" y="2" width="13" height="17" rx="2" fill="none" stroke="var(--accent)" stroke-width="1.6"/><path d="M6.5 7h6M6.5 10.5h6M6.5 14h3.5" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round"/><circle cx="16.5" cy="16.5" r="3.5" fill="var(--accent)"/></svg>
-      DocuMind
-    </div>
-    <nav id="nav"></nav>
-    <div class="who">
-      <b id="whoName"></b><div class="muted small" id="whoRole"></div>
-      <button class="link small" id="logout" style="margin-top:6px">Sign out</button>
-      <div class="note" id="modelNote"></div>
-    </div>
-  </aside>
-  <main id="main"></main>
-</div>
-
-<div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="modalBox"></div></div>
-<div class="toast" id="toast" role="status"></div>
-<script src="app.js"></script>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

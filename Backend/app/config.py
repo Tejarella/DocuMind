@@ -10,7 +10,7 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")          # plain downloads: ste
 
 BACKEND = Path(__file__).resolve().parent.parent
 PROJECT = BACKEND.parent
-FRONTEND = PROJECT / "Frontend"
+FRONTEND = PROJECT / "Frontend" / "dist"                    # the built web page (npm run build)
 
 DATA = Path(os.getenv("DOCUMIND_DATA", BACKEND / "data"))   # database, files, vectors
 MODELS = BACKEND / "data" / "models"                        # downloaded search models

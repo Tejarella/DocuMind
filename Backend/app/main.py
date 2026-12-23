@@ -8,7 +8,6 @@ from datetime import datetime, timedelta
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -27,8 +26,8 @@ async def lifespan(_):
     logging.basicConfig(level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     init_db()
-    history.catch_up()
     seed_departments()
+    history.catch_up()
     pipeline.start()
     threading.Thread(target=search.warm_up, daemon=True).start()     # load search models in the background
     yield
@@ -88,10 +87,18 @@ def get_doc(s, user, doc_id) -> Document:
     return doc
 
 
-def doc_out(d: Document):
+COMPARED = "Compared with past invoices"                  # the step whose note names an alert
+
+
+def doc_out(d: Document, user: User):
+    alerts, steps = can(user, "flags"), d.steps
+    if not alerts:                                        # alerts about invoices are for team leads and above
+        steps = [{**x, "note": "", "state": "done" if x["state"] == "warn" else x["state"]} if x["title"] == COMPARED else x
+                 for x in steps]
     return {"id": d.id, "name": d.name, "filename": d.filename, "kind": d.kind, "status": d.status, "error": d.error,
-            "departments": d.departments, "restricted": d.restricted, "superseded": d.superseded, "steps": d.steps,
-            "created_at": d.created_at, "flags": [f.kind for f in d.flags if f.status == "open"],
+            "departments": d.departments, "restricted": d.restricted, "superseded": d.superseded, "steps": steps,
+            "created_at": d.created_at, "flags": [f.kind for f in d.flags if alerts and f.status == "open"],
+            "on_hold": alerts and any(f.status == "held" for f in d.flags),
             "high_risk": sum(c.risk == "high" for c in d.clauses)}
 
 
@@ -120,19 +127,19 @@ def upload(file: UploadFile, departments: str = Form("[]"), restricted: bool = F
     fingerprint = hashlib.sha256(data).hexdigest()
     for old in s.scalars(select(Document).where(Document.sha256 == fingerprint, Document.status != "failed")):
         if can_see(user, old):
-            return {**doc_out(old), "seen_before": True}
+            return {**doc_out(old, user), "seen_before": True}
     try:
         doc = pipeline.accept(s, file.filename or "document", data, sorted(chosen), restricted, user.id)
     except BadFile as e:
         raise HTTPException(422, str(e))
     audit(s, user.username, "upload", doc.filename)
     s.commit()
-    return {**doc_out(doc), "seen_before": False}
+    return {**doc_out(doc, user), "seen_before": False}
 
 
 @app.get("/api/documents")
 def list_documents(user: User = Depends(need("read")), s=Depends(db)):
-    return [doc_out(d) for d in visible_docs(s, user)]
+    return [doc_out(d, user) for d in visible_docs(s, user)]
 
 
 @app.get("/api/documents/{doc_id}")
@@ -140,7 +147,7 @@ def one_document(doc_id: int, user: User = Depends(need("read")), s=Depends(db))
     d = get_doc(s, user, doc_id)
     audit(s, user.username, "view", d.name)
     s.commit()
-    return {**doc_out(d), "pages": [{"number": p.number, "text": p.text} for p in d.pages],
+    return {**doc_out(d, user), "pages": [{"number": p.number, "text": p.text} for p in d.pages],
             "invoice": invoice_out(d.invoice) if d.invoice else None,
             "clauses": [{k: getattr(c, k) for k in ("id", "number", "page", "text", "risk", "title", "why", "fix")} for c in d.clauses]}
 
@@ -163,7 +170,7 @@ def retry(doc_id: int, user: User = Depends(need("upload")), s=Depends(db)):
     d.status, d.steps, d.error = "queued", [], ""
     s.commit()
     pipeline.jobs.put(d.id)
-    return doc_out(d)
+    return doc_out(d, user)
 
 
 class SupersededIn(BaseModel):
@@ -175,9 +182,9 @@ def set_superseded(doc_id: int, body: SupersededIn, user: User = Depends(need("r
     d = get_doc(s, user, doc_id)
     d.superseded = body.superseded
     audit(s, user.username, "superseded" if body.superseded else "current", d.name)
-    history.save_document(d.id)
     s.commit()
-    return doc_out(d)
+    history.save_document(d.id)
+    return doc_out(d, user)
 
 
 @app.delete("/api/documents/{doc_id}")
@@ -189,8 +196,8 @@ def delete_document(doc_id: int, user: User = Depends(need("resolve")), s=Depend
     search.remove(d.id)
     s.delete(d)
     s.commit()
-    history.delete_document(doc_id)
     storage.delete_document(doc_id)
+    history.delete_document(doc_id)
     return {"ok": True}
 
 
@@ -234,8 +241,8 @@ def approve(doc_id: int, body: ReviewIn, user: User = Depends(need("review")), s
     pipeline.check_anomalies(s, d)
     pipeline.index_document(s, d)
     audit(s, user.username, "approve", f"{d.name}, {fixed} corrections")
-    history.save_document(d.id)
     s.commit()
+    history.save_document(d.id)
     return {"fixed": fixed}
 
 
@@ -258,15 +265,15 @@ def resolve_flag(flag_id: int, body: FlagIn, user: User = Depends(need("resolve"
         raise HTTPException(404, "Not found.")
     f.status = body.status
     audit(s, user.username, f"flag {body.status}", f"{f.kind}: {f.document.name}")
-    history.save_document(f.document_id)
     s.commit()
+    history.save_document(f.document_id)
     return {"ok": True}
 
 
 # ---------- questions ----------
 class AskIn(BaseModel):
-    new_session: bool = False            # true: start a new session instead of continuing the current one
     question: str = Field(min_length=2, max_length=500)
+    new_session: bool = False            # true: start a new session instead of continuing the current one
 
 
 @app.post("/api/ask")
@@ -312,10 +319,12 @@ def overview(user: User = Depends(current_user), s=Depends(db)):
             "confidence": round(sum(confs) / len(confs), 2) if confs else None,
             "answer_seconds": round(sum(times) / len(times) / 1000, 1) if times else None,
             "blocked": sum(o == "blocked" for o, _ in asked),
-            "attention": [doc_out(d) for d in docs if d.status in ("in_review", "failed") or
-                          (not d.superseded and any(c.risk == "high" for c in d.clauses))
-                          or any(f.status == "open" for f in d.flags)][:8],
-            "recent": [doc_out(d) for d in docs[:6]]}
+            # Only what this person can do something about, so it matches their review page.
+            "attention": [doc_out(d, user) for d in docs if d.status == "failed"
+                          or (d.status == "in_review" and can(user, "review"))
+                          or (not d.superseded and any(c.risk == "high" for c in d.clauses))
+                          or (can(user, "flags") and any(f.status == "open" for f in d.flags))][:8],
+            "recent": [doc_out(d, user) for d in docs[:6]]}
 
 
 @app.get("/api/traces")
@@ -323,7 +332,11 @@ def traces(user: User = Depends(current_user), s=Depends(db)):
     q = select(TraceRow).order_by(TraceRow.id.desc()).limit(50)
     if not can(user, "admin"):
         q = q.where(TraceRow.user_id == user.id)
-    return [{k: getattr(t, k) for k in ("id", "kind", "title", "outcome", "total_ms", "spans", "created_at")} for t in s.scalars(q)]
+    rows = [{k: getattr(t, k) for k in ("id", "kind", "title", "outcome", "total_ms", "spans", "created_at")} for t in s.scalars(q)]
+    if not can(user, "flags"):
+        for r in rows:
+            r["spans"] = [{**x, "info": {}} if x["name"] == COMPARED else x for x in r["spans"]]
+    return rows
 
 
 @app.get("/api/evaluation")
@@ -467,9 +480,18 @@ async def safe_headers(request: Request, call_next):
     return r
 
 
-@app.get("/")
-def home():
-    return FileResponse(FRONTEND / "index.html")
-
-
-app.mount("/", StaticFiles(directory=FRONTEND), name="frontend")
+@app.get("/{path:path}", include_in_schema=False)
+def web_page(path: str):
+    """Files of the built web page. Any other address, such as /documents/12, is a page inside the app."""
+    if path == "api" or path.startswith("api/"):
+        raise HTTPException(404, "Not found.")
+    file = (FRONTEND / path).resolve()
+    if path and file.is_relative_to(FRONTEND.resolve()) and file.is_file():
+        # Built files have a fingerprint in their name, so browsers may keep them.
+        cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+        return FileResponse(file, headers={"Cache-Control": cache})
+    if path.startswith("assets/"):
+        raise HTTPException(404, "Not found.")
+    if not (FRONTEND / "index.html").is_file():
+        raise HTTPException(503, "The web page hasn't been built yet. Run: python manage.py setup")
+    return FileResponse(FRONTEND / "index.html", headers={"Cache-Control": "no-cache"})

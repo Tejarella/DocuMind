@@ -8,3 +8,5 @@ __pycache__/
 .pytest_cache/
 *.pyc
 .env
+Frontend/node_modules/
+Frontend/dist/

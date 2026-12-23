@@ -19,7 +19,7 @@ def find_flags(s, inv: Invoice) -> list[Flag]:
     flags = []
 
     def flag(kind, severity, detail):
-        flags.append(Flag(document_id=inv.document_id, kind=kind, severity=severity, detail=detail))
+        flags.append(Flag(document_id=inv.document_id, kind=kind, severity=severity, detail=detail, status="open"))
 
     for o in earlier:
         same_no = inv.invoice_no and o.invoice_no == inv.invoice_no
