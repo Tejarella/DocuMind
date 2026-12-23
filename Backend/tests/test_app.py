@@ -136,3 +136,16 @@ def test_password_reset(app):
     assert reset("arjun", "a-new-password-1!") is None
     assert app.post("/api/login", json={"username": "arjun", "password": "a-new-password-1!"}).status_code == 200
     assert app.post("/api/login", json={"username": "arjun", "password": app.password}).status_code == 401
+
+
+def test_accounts_from_env_file(app, tmp_path):
+    from app.seed import people_from, read_env, update_people
+    (tmp_path / ".env").write_text("# a comment\nPASSWORD=short@1\nHR_MANAGER = Arjun.M, Arjun M\nFINANCE_MANAGER=meera\nSYSTEM_ADMIN=admin\n", encoding="utf-8")
+    env = read_env(tmp_path / ".env")
+    report = "\n".join(update_people(people_from(env), env["PASSWORD"]))
+    assert "was arjun" in report and "was meera" in report
+    sign_in = lambda name: app.post("/api/login", json={"username": name, "password": "short@1"})
+    assert sign_in("arjun.m").json()["name"] == "Arjun M"
+    assert sign_in("arjun").status_code == 401                # renamed, not copied
+    assert "rahul    skipped" in report                       # removed earlier, and not brought back
+    assert read_env(tmp_path / "missing") == {}

@@ -1,5 +1,6 @@
 .venv/
 Backend/data/
+ollama/
 ollama-models/
 samples/
 __pycache__/
